@@ -529,6 +529,50 @@ await envy.ui.run("Setup", main, { warn: false });
 ENVY_NO_WARN=1 pnpm setup
 ```
 
+## Checking
+
+A generated file goes out of date quietly. Somebody adds a value to the schema, nobody runs
+the setup again, and the first thing to say so is an app complaining about a variable it
+cannot find. Verify mode is how a repository finds out instead:
+
+```ts
+envy.defaults({ mode: process.argv.includes("--check") ? "verify" : "write" });
+```
+
+With that line, `pnpm setup --check` renders every file the script would write, compares it
+to what is on disk and writes nothing at all. Anything that no longer matches is reported
+together, and the run exits 1:
+
+```
+out of date
+  ✗ session.sealKey  never generated
+  ✗ apps/web/.env    out of date
+
+  run the setup to bring them up to date
+```
+
+It covers every `write`, the committed `config.template.yml`, every required value with
+nothing in it, and every generated value that was never generated. It asks nothing,
+whatever `ask` says, so it behaves the same in CI, in a hook and on your own machine.
+Nothing it prints is ever a value: a path and a reason is all a line can hold.
+
+`config.yml` is left out of the comparison on purpose. It holds a person's answers rather
+than a generated artifact, so its bytes drifting over a reworded `describe` is not a reason
+to fail a run. What matters about it is whether it still answers the schema, and that is
+checked directly.
+
+envy has no CLI and parses no arguments, so the flag is yours. That is also where the rest
+of the phases belong: verify mode stops every writer from writing, but only your script
+knows that a check has no business pulling images and starting containers.
+
+```ts
+if (!verifying) await envy.docker.compose.up(compose);
+```
+
+`cfg.capture` is the one thing a check cannot answer for you. A value it has never captured
+makes it stop and name that value, because running the producer is the work a check exists
+to avoid.
+
 ## API
 
 | | |
@@ -543,7 +587,7 @@ ENVY_NO_WARN=1 pnpm setup
 | `cfg.capture("path", fn)` | run something that prints a value, keep it, skip it next time |
 | `cfg.missing()` | required values that are still empty |
 | `cfg.all()` | everything, typed |
-| `envy.write(path, content, options)` | the only writer, idempotent |
+| `envy.write(path, content, options)` | the only writer, idempotent, compares in verify mode |
 | `envy.env(input, options)` | render a dotenv file with groups and comments |
 | `envy.yaml(value, options)` | render YAML, async |
 | `envy.json(value)` `envy.text(body, options)` | render the other shapes |
@@ -556,7 +600,7 @@ ENVY_NO_WARN=1 pnpm setup
 | `envy.convex` | `push`, `deploy`, `run`, `set`, `list` |
 | `envy.ui` | `run`, `step`, `ready`, `note`, `warn`, colours |
 | `envy.fail(message)` | stop with a message meant to be read |
-| `envy.defaults(options)` | `timeout` and `warn` for a whole script |
+| `envy.defaults(options)` | `timeout`, `warn` and `mode` for a whole script |
 
 `ui.run` frames the script with a header, a total time and a clean failure instead of a
 stack trace. `ui.step` prints a spinner then a tick with the elapsed time. `ui.ready` is the

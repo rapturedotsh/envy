@@ -1,3 +1,4 @@
+import { type Mode, resolveMode } from "./defaults.js";
 import type {
   ConfigSpec,
   SectionEnv,
@@ -54,6 +55,8 @@ export type Loaded<TSchema extends ConfigSpec> = {
 type Internals = {
   schema: ConfigSpec;
   values: StoreData;
+  /** What `load` was told, if anything. The process-wide setting is read at call time. */
+  mode?: Mode;
   save: (values: StoreData) => Promise<void>;
 };
 
@@ -143,6 +146,16 @@ export function createLoaded<TSchema extends ConfigSpec>(internals: Internals): 
       const held = read(values, section, key);
 
       if (held !== undefined) return held;
+
+      // The one place a verify run stops at the first problem instead of collecting it.
+      // Running the producer is the spawning a verify run exists to avoid, and handing
+      // back an empty string would make every file that reads this value compare as drift
+      // for a reason that is not the real one.
+      if (resolveMode(internals.mode) === "verify") {
+        throw new Fail(
+          `"${path}" has never been captured, so there is nothing to check against. Run the setup.`,
+        );
+      }
 
       const produced = (await produce()).trim();
 

@@ -14,9 +14,17 @@ import { envy } from "@rapturedotsh/envy";
  * can a value be captured. That ordering is why `cfg.capture` sits in the script rather
  * than in the schema, while a generated value is declared in the schema and produced
  * before anything starts.
+ *
+ * It is also why `--check` is read here rather than inside envy. Verify mode stops every
+ * writer from writing, but only the script knows which of its phases are worth skipping:
+ * a check that still pulled images and started containers would cost as much as the setup
+ * it was checking.
  */
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
 const compose = { file: join(here, "docker-compose.yml"), cwd: here };
+const verifying = process.argv.includes("--check");
+
+envy.defaults({ mode: verifying ? "verify" : "write" });
 
 const services = {
   backend: { host: "http://127.0.0.1:8080", internal: "http://backend:3210" },
@@ -45,7 +53,7 @@ const schema = envy.defineConfig({
 });
 
 await envy.ui.run("With docker", async () => {
-  if (!(await envy.docker.available(compose))) {
+  if (!verifying && !(await envy.docker.available(compose))) {
     envy.fail("Docker is not answering. Start Docker Desktop, then run this again.");
   }
 
@@ -70,32 +78,38 @@ await envy.ui.run("With docker", async () => {
     );
   });
 
-  await envy.ui.step("Starting the stack", () =>
-    // A fresh clone pulls images, so the first run is minutes rather than seconds. That is
-    // why there is no default timeout: a ceiling that is wrong kills a setup that was
-    // about to work.
-    envy.docker.compose.up({ ...compose, timeout: 600_000 }),
-  );
+  // Everything from here on needs the world to exist, so a check skips it. The files above
+  // have already been compared, and the one below needs a value that can only come from a
+  // running container: a check has nothing to say about it that starting the stack would
+  // not have to pay for.
+  if (!verifying) {
+    await envy.ui.step("Starting the stack", () =>
+      // A fresh clone pulls images, so the first run is minutes rather than seconds. That
+      // is why there is no default timeout: a ceiling that is wrong kills a setup that was
+      // about to work.
+      envy.docker.compose.up({ ...compose, timeout: 600_000 }),
+    );
 
-  await envy.ui.step("Waiting for the backend", () =>
-    envy.wait.http(`${services.backend.host}/version`, {
-      what: "the backend",
-      timeout: 120_000,
-    }),
-  );
-
-  await envy.ui.step("Generating the admin key", async () => {
-    // Runs once. On the second run the value is already in config.yml and the container is
-    // never asked again, which is what keeps the whole script idempotent.
-    const key = await cfg.capture("backend.adminKey", () =>
-      envy.docker.compose.exec("backend", "./generate_admin_key.sh", {
-        ...compose,
-        timeout: 60_000,
+    await envy.ui.step("Waiting for the backend", () =>
+      envy.wait.http(`${services.backend.host}/version`, {
+        what: "the backend",
+        timeout: 120_000,
       }),
     );
 
-    await envy.write(join(here, "backend", "admin.env"), envy.env({ Admin: { ADMIN_KEY: key } }));
-  });
+    await envy.ui.step("Generating the admin key", async () => {
+      // Runs once. On the second run the value is already in config.yml and the container
+      // is never asked again, which is what keeps the whole script idempotent.
+      const key = await cfg.capture("backend.adminKey", () =>
+        envy.docker.compose.exec("backend", "./generate_admin_key.sh", {
+          ...compose,
+          timeout: 60_000,
+        }),
+      );
+
+      await envy.write(join(here, "backend", "admin.env"), envy.env({ Admin: { ADMIN_KEY: key } }));
+    });
+  }
 
   envy.ui.ready(
     { backend: services.backend.host, storage: services.storage.host },

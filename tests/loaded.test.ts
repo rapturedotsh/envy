@@ -195,3 +195,54 @@ describe("all", () => {
     expect(loaded.all().backend?.["admin-key"]).toBe("key|abc");
   });
 });
+
+describe("capture in verify mode", () => {
+  it("should give a value that is already there back", async () => {
+    const produce = vi.fn();
+    const loaded = createLoaded<typeof schema>({
+      schema,
+      values: { backend: { "admin-key": "ak_abc" } },
+      mode: "verify",
+      save: vi.fn().mockResolvedValue(undefined),
+    });
+
+    expect(await loaded.capture("backend.adminKey", produce)).toBe("ak_abc");
+    expect(produce).not.toHaveBeenCalled();
+  });
+
+  it("should refuse a value that has never been captured, naming it", async () => {
+    const loaded = createLoaded<typeof schema>({
+      schema,
+      values: {},
+      mode: "verify",
+      save: vi.fn().mockResolvedValue(undefined),
+    });
+
+    await expect(loaded.capture("backend.adminKey", () => "ak_new")).rejects.toThrow(
+      /backend\.adminKey/u,
+    );
+  });
+
+  it("should not run the producer for a value that has never been captured", async () => {
+    const produce = vi.fn().mockReturnValue("ak_new");
+    const loaded = createLoaded<typeof schema>({
+      schema,
+      values: {},
+      mode: "verify",
+      save: vi.fn().mockResolvedValue(undefined),
+    });
+
+    await expect(loaded.capture("backend.adminKey", produce)).rejects.toThrow(Fail);
+
+    expect(produce).not.toHaveBeenCalled();
+  });
+
+  it("should save nothing", async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const loaded = createLoaded<typeof schema>({ schema, values: {}, mode: "verify", save });
+
+    await expect(loaded.capture("backend.adminKey", () => "ak_new")).rejects.toThrow(Fail);
+
+    expect(save).not.toHaveBeenCalled();
+  });
+});

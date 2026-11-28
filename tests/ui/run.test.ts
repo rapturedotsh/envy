@@ -1,8 +1,13 @@
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { defaults, resetDefaults } from "~/defaults";
 import { Fail } from "~/errors";
 import { run } from "~/ui/run";
 import { warn } from "~/ui/warn";
+import { recordStale, resetVerify, staleFound } from "~/verify";
+import { write } from "~/write";
 import { capture, setEnv, setInteractive } from "../helpers/output";
+import { withTempDir } from "../helpers/temp";
 
 const undo: Array<() => void> = [];
 
@@ -10,6 +15,9 @@ afterEach(() => {
   while (undo.length > 0) undo.pop()?.();
 
   process.exitCode = undefined;
+
+  resetVerify();
+  resetDefaults();
 });
 
 function plain(): void {
@@ -115,5 +123,140 @@ describe("run", () => {
     });
 
     expect(printed).toContain("a later footgun");
+  });
+});
+
+describe("run in verify mode", () => {
+  it("should say up front that nothing will be written", async () => {
+    plain();
+    defaults({ mode: "verify" });
+
+    const printed = await capture(() => run("Bootstrap", () => undefined));
+
+    expect(printed).toContain("nothing will be written");
+  });
+
+  it("should say so when everything is up to date", async () => {
+    plain();
+    defaults({ mode: "verify" });
+
+    const printed = await capture(() => run("Bootstrap", () => undefined));
+
+    expect(printed).toContain("everything is up to date");
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("should report everything that is out of date and exit 1", async () => {
+    plain();
+
+    const printed = await capture(() =>
+      run("Bootstrap", () => {
+        recordStale({ kind: "file", path: "apps/web/.env", found: "different" });
+        recordStale({ kind: "value", path: "web.stripeKey", found: "unanswered" });
+      }),
+    );
+
+    expect(printed).toContain("apps/web/.env");
+    expect(printed).toContain("web.stripeKey");
+    expect(printed).toContain("2 things are out of date");
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("should count one thing as one thing", async () => {
+    plain();
+
+    const printed = await capture(() =>
+      run("Bootstrap", () => {
+        recordStale({ kind: "file", path: ".env", found: "absent" });
+      }),
+    );
+
+    expect(printed).toContain("1 thing is out of date");
+  });
+
+  it("should not say it is done when something is out of date", async () => {
+    plain();
+
+    const printed = await capture(() =>
+      run("Bootstrap", () => {
+        recordStale({ kind: "file", path: ".env", found: "absent" });
+      }),
+    );
+
+    expect(printed).not.toMatch(/done in \d/u);
+  });
+
+  it("should fail the run over a file the work left out of date", async () => {
+    plain();
+    defaults({ mode: "verify" });
+
+    await withTempDir(async (cwd) => {
+      const printed = await capture(() =>
+        run("Bootstrap", async () => {
+          await write(join(cwd, ".env"), "A=1\n", { cwd });
+        }),
+      );
+
+      expect(printed).toContain("never written");
+      expect(process.exitCode).toBe(1);
+    });
+  });
+
+  it("should never print a value out of a file it found out of date", async () => {
+    plain();
+    defaults({ mode: "verify" });
+
+    await withTempDir(async (cwd) => {
+      const printed = await capture(() =>
+        run("Bootstrap", async () => {
+          await write(join(cwd, ".env"), "STRIPE_SECRET_KEY=sk_test_theRealOne\n", { cwd });
+        }),
+      );
+
+      expect(printed).not.toContain("sk_test_theRealOne");
+    });
+  });
+
+  it("should clear what it found when the run ends", async () => {
+    plain();
+
+    await capture(() =>
+      run("Bootstrap", () => {
+        recordStale({ kind: "file", path: ".env", found: "absent" });
+      }),
+    );
+
+    expect(staleFound()).toEqual([]);
+  });
+
+  it("should clear what it found even when the run failed", async () => {
+    plain();
+
+    await capture(() =>
+      run("Bootstrap", () => {
+        recordStale({ kind: "file", path: ".env", found: "absent" });
+
+        throw new Fail("docker is not answering");
+      }),
+    );
+
+    expect(staleFound()).toEqual([]);
+  });
+
+  it("should not carry what one run found into the next", async () => {
+    plain();
+
+    await capture(() =>
+      run("First", () => {
+        recordStale({ kind: "file", path: ".env", found: "absent" });
+      }),
+    );
+
+    process.exitCode = undefined;
+
+    const printed = await capture(() => run("Second", () => undefined));
+
+    expect(printed).not.toContain(".env");
+    expect(process.exitCode).toBeUndefined();
   });
 });

@@ -1,9 +1,10 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { defineConfig } from "~/define";
 import { load } from "~/load";
 import { resetWarnings } from "~/ui/warn";
+import { resetVerify, staleFound } from "~/verify";
 import { setStdin, typing } from "./helpers/input";
 import { capture, setEnv, setInteractive } from "./helpers/output";
 import { withTempDir } from "./helpers/temp";
@@ -14,6 +15,7 @@ afterEach(() => {
   while (undo.length > 0) undo.pop()?.();
 
   resetWarnings();
+  resetVerify();
 });
 
 /**
@@ -364,6 +366,178 @@ describe("load, with a terminal to ask in", () => {
       const printed = await capture(() => load(schema, { cwd }));
 
       expect(printed).not.toContain("sk_test_do_not_print_me");
+    });
+  });
+});
+
+describe("load in verify mode", () => {
+  const answered = 'stripe:\n  secret-key: "sk_1"\n  webhook-secret: "whsec_1"\n';
+
+  it("should not write a config file where there was none", async () => {
+    plain();
+
+    await inRepo(async (cwd) => {
+      await capture(() => load(schema, { cwd, mode: "verify" }));
+
+      await expect(access(join(cwd, "config.yml"))).rejects.toThrow();
+    });
+  });
+
+  it("should not write the template either", async () => {
+    plain();
+
+    await inRepo(async (cwd) => {
+      await capture(() => load(schema, { cwd, mode: "verify" }));
+
+      await expect(access(join(cwd, "config.template.yml"))).rejects.toThrow();
+    });
+  });
+
+  it("should leave a config that is already there untouched", async () => {
+    plain();
+
+    await inRepo(async (cwd) => {
+      await capture(() => load(schema, { cwd, ask: "never" }));
+
+      const path = join(cwd, "config.yml");
+      const before = await readFile(path, "utf8");
+      const when = (await stat(path)).mtimeMs;
+
+      await new Promise((wake) => setTimeout(wake, 20));
+      await capture(() => load(schema, { cwd, mode: "verify" }));
+
+      expect(await readFile(path, "utf8")).toBe(before);
+      expect((await stat(path)).mtimeMs).toBe(when);
+    });
+  });
+
+  it("should note every value nothing has answered", async () => {
+    plain();
+
+    await inRepo(async (cwd) => {
+      await capture(() => load(schema, { cwd, mode: "verify" }));
+
+      expect(staleFound()).toContainEqual({
+        kind: "value",
+        path: "stripe.secretKey",
+        found: "unanswered",
+      });
+    });
+  });
+
+  it("should note a value the schema generates that has never been generated", async () => {
+    plain();
+
+    await inRepo(async (cwd) => {
+      await capture(() => load(schema, { cwd, mode: "verify" }));
+
+      expect(staleFound()).toContainEqual({
+        kind: "value",
+        path: "session.sealKey",
+        found: "ungenerated",
+      });
+    });
+  });
+
+  it("should not generate the value it noted", async () => {
+    plain();
+
+    await inRepo(async (cwd) => {
+      let seal: string | undefined;
+
+      await capture(async () => {
+        const cfg = await load(schema, { cwd, mode: "verify" });
+
+        seal = cfg.get("session.sealKey");
+      });
+
+      expect(seal).toBeUndefined();
+    });
+  });
+
+  it("should note the template that was never written", async () => {
+    plain();
+
+    await inRepo(async (cwd) => {
+      await capture(() => load(schema, { cwd, mode: "verify" }));
+
+      expect(staleFound()).toContainEqual({
+        kind: "file",
+        path: "config.template.yml",
+        found: "absent",
+      });
+    });
+  });
+
+  it("should note the template as out of date when the schema moved on", async () => {
+    plain();
+
+    await inRepo(async (cwd) => {
+      await capture(() => load(schema, { cwd, ask: "never" }));
+
+      const grown = defineConfig({
+        ...schema,
+        shipping: { values: { apiKey: { required: true } } },
+      });
+
+      resetVerify();
+
+      await capture(() => load(grown, { cwd, mode: "verify" }));
+
+      expect(staleFound()).toContainEqual({
+        kind: "file",
+        path: "config.template.yml",
+        found: "different",
+      });
+    });
+  });
+
+  it("should note nothing at all once the setup has been run", async () => {
+    plain();
+
+    await inRepo(async (cwd) => {
+      await writeFile(join(cwd, "config.yml"), answered, "utf8");
+      await capture(() => load(schema, { cwd, ask: "never" }));
+
+      resetVerify();
+
+      await capture(() => load(schema, { cwd, mode: "verify" }));
+
+      expect(staleFound()).toEqual([]);
+    });
+  });
+
+  it("should not ask even when there is a terminal to ask in", async () => {
+    undo.push(setEnv("NO_COLOR", "1"));
+    undo.push(setEnv("ENVY_NO_WARN", undefined));
+    undo.push(setInteractive(true));
+    undo.push(setStdin(typing("sk_test_typed", "whsec_typed")));
+
+    await inRepo(async (cwd) => {
+      const printed = await capture(() => load(schema, { cwd, mode: "verify" }));
+
+      expect(printed).not.toContain("sk_test_typed");
+      expect(staleFound()).toContainEqual({
+        kind: "value",
+        path: "stripe.secretKey",
+        found: "unanswered",
+      });
+    });
+  });
+
+  it("should never print a value out of the config it is checking", async () => {
+    plain();
+
+    await inRepo(async (cwd) => {
+      await writeFile(
+        join(cwd, "config.yml"),
+        'stripe:\n  secret-key: "sk_test_theRealOne"\n',
+        "utf8",
+      );
+
+      const printed = await capture(() => load(schema, { cwd, mode: "verify" }));
+
+      expect(printed).not.toContain("sk_test_theRealOne");
     });
   });
 });

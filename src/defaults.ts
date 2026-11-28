@@ -1,3 +1,18 @@
+/**
+ * `write` puts files on disk. `verify` writes nothing at all: every writer compares what it
+ * would have produced against what is there, and the run reports what no longer matches.
+ *
+ * A union rather than a boolean because `verify: false` meaning "write it" reads wrong, and
+ * because the modes a setup script wants are not done at two.
+ */
+export type Mode = "write" | "verify";
+
+/** Carried by everything that can write, so a single call can override the whole run. */
+export type ModeOptions = {
+  /** `verify` compares instead of writing. Defaults to the process-wide setting. */
+  mode?: Mode;
+};
+
 export type Defaults = {
   /**
    * Milliseconds before anything that waits gives up, when the call does not say.
@@ -10,6 +25,12 @@ export type Defaults = {
 
   /** `false` silences every warning for the process. */
   warn?: boolean;
+
+  /**
+   * Whether this run writes anything. `verify` is how a repository asks "is everything on
+   * disk still what the schema and the answers say it should be", in CI or in a hook.
+   */
+  mode?: Mode;
 };
 
 let settings: Defaults = {};
@@ -38,4 +59,14 @@ export function resetDefaults(): void {
  */
 export function resolveTimeout(given: number | undefined): number | undefined {
   return given ?? settings.timeout;
+}
+
+/**
+ * The mode a call should use: its own, else the process-wide one, else `write`.
+ *
+ * Writing is the default because a setup script that was never told otherwise is being run
+ * by somebody who wants their machine set up.
+ */
+export function resolveMode(given: Mode | undefined): Mode {
+  return given ?? settings.mode ?? "write";
 }

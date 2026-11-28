@@ -16,7 +16,8 @@ It is part of [Rapture.sh](https://rapture.sh) and is MIT licensed.
 **What is in the tree right now.** All of it, and the layout below is accurate:
 `defineConfig` and its type machinery, the store and the template, `load` with the prompt
 loop, generated and captured values, `write` with the four formats, `parseEnv`, `cmd`,
-`wait`, the gitignore check, the output layer, and the docker and convex adapters. Four
+`wait`, the gitignore check, verify mode, the output layer, and the docker and convex
+adapters. Four
 examples run in CI and two more are there to be read. What has no code yet is a second
 look at profiles, which deliberately have none, and any adapter beyond the two.
 
@@ -46,15 +47,20 @@ file exists before assuming it.
    `cmd.ts` escapes every argument and hands cmd.exe one verbatim command line. That is
    the only place cmd.exe appears in this package, and nothing reaches it unescaped.
 4. **`write` is the only thing that touches disk.** Formats render to a string and touch
-   nothing. The store is the one other writer, and it writes two files it owns. Nothing
-   else in `src/` opens a file for writing.
+   nothing. The store is the one other writer, and the one file left to it is `config.yml`:
+   the committed template goes through `write` like everything else, which is how it gets
+   the same idempotence and the same verify comparison. Nothing else in `src/` opens a file
+   for writing.
 5. **Core never spawns a process.** `cmd.ts` is the one place anything spawns. `adapters/`
    and `check.ts` reach processes only by calling it, which is what keeps the timeout, the
    Windows shim and the test stub in one place. Everything else writes files, renders
    strings and asks questions.
 6. **Idempotent.** Running a script twice changes nothing. A generated value is never
    rotated, a captured value is never captured twice, a written file is byte identical.
-   Every writer and every kept value has a test that runs it twice.
+   Every writer and every kept value has a test that runs it twice. `verify` mode is how a
+   repository holds that to account rather than hoping for it: it renders everything, writes
+   nothing, and fails on a difference. A writer that cannot answer "is this still what is on
+   disk" without writing it is the wrong shape.
 7. **It never hangs.** No TTY means no question, whatever `ask` is set to. It reports what
    is unanswered and carries on with what it has, so the same script runs in CI.
 8. **No default timeouts.** Anything that can wait forever takes an optional `timeout`,
@@ -112,8 +118,9 @@ src/
   load.ts                  read, diff against the schema, ask for the gap, write back
   loaded.ts                the object load returns: get, section, env, capture
   store/
-    index.ts               read and write config.yml
-    template.ts            write config.template.yml. never an answer.
+    index.ts               read config.yml, write it, write the template through write.ts
+    data.ts                the shape the answers are held in, and reading one off disk
+    render.ts              the text of config.yml and of the template. never an answer.
     yaml.ts                the yaml peer, loaded lazily, with a clear failure
   ask.ts                   the prompt loop. TTY aware, masked input.
   naming.ts                a section and key to an env name, the convention and overrides
@@ -129,7 +136,8 @@ src/
   check.ts                 prerequisites. every one runs, reported together.
   wait.ts                  http and port polling
   gitignore.ts             whether a path is ignored, behind the warning
-  defaults.ts              the process-wide timeout and warn settings
+  defaults.ts              the process-wide timeout, warn and mode settings
+  verify.ts                what a verify run found out of date. collects, never prints.
   errors.ts                Fail, and the shape of a failure a caller sees
   ui/
     colour.ts              ANSI, NO_COLOR, no-TTY fallback
@@ -137,7 +145,8 @@ src/
     report.ts              ready(), the address block
     warn.ts                the warning block, and what silences it
     checks.ts              the prerequisite block, passes and failures together
-    run.ts                 the frame: header, total time, exit code
+    verify.ts              the out of date block: paths and reasons, never a value
+    run.ts                 the frame: header, total time, the verify verdict, exit code
   adapters/
     docker.ts              compose up, down, exec, logs, ps
     convex.ts              push an env file, deploy, run a function
