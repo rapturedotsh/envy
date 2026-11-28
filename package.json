@@ -43,11 +43,12 @@
   "scripts": {
     "build": "tsdown",
     "example:single": "tsx examples/single-app/scripts/setup.ts",
+    "example:single:check": "tsx examples/single-app/scripts/setup.ts --check",
     "example:monorepo": "tsx examples/monorepo/scripts/setup.ts",
     "example:addresses": "tsx examples/two-addresses/scripts/setup.ts",
     "example:custom": "tsx examples/custom-format/scripts/setup.ts",
     "example:prereq": "tsx examples/with-prerequisites/scripts/setup.ts",
-    "examples": "pnpm example:single && pnpm example:monorepo && pnpm example:addresses && pnpm example:custom && pnpm example:prereq",
+    "examples": "pnpm example:single && pnpm example:single:check && pnpm example:monorepo && pnpm example:addresses && pnpm example:custom && pnpm example:prereq",
     "check": "pnpm lint && pnpm typecheck && pnpm test:coverage && pnpm test:types && pnpm examples && pnpm build && pnpm check:exports",
     "check:exports": "publint --strict && attw --pack . --profile esm-only",
     "lint": "biome check",

@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { ConfigSpec } from "../define.js";
 import { Fail } from "../errors.js";
+import { type WriteOptions, write } from "../write.js";
 import { type StoreData, toStoreData } from "./data.js";
 import { renderConfig } from "./render.js";
 import { yamlModule } from "./yaml.js";
@@ -57,9 +58,22 @@ export async function writeConfig(
  *
  * It is rendered from the schema alone. Nothing in `values` reaches it, which is what
  * keeps a credential out of a file that is committed.
+ *
+ * Through `write` rather than directly, so the one file here that is both generated and
+ * committed gets the same idempotence and the same verify comparison as everything else a
+ * setup script produces. A schema that gained a value and a template nobody regenerated is
+ * the same drift as a stale `.env`, and it used to be invisible.
+ *
+ * `TEMPLATE_HEADER` deliberately does not carry the phrase `write` looks for, so this does
+ * not warn about overwriting a template somebody wrote by hand: that file is meant to be
+ * regenerated, which is the whole reason it is committed.
  */
-export async function writeTemplate(path: string, schema: ConfigSpec): Promise<void> {
-  await writeText(path, renderConfig(schema, {}, { template: true }));
+export async function writeTemplate(
+  path: string,
+  schema: ConfigSpec,
+  options: WriteOptions = {},
+): Promise<void> {
+  await write(path, renderConfig(schema, {}, { template: true }), options);
 }
 
 export { toStoreData, valueAt, withValue } from "./data.js";

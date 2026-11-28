@@ -6,12 +6,20 @@ import { envy } from "@rapturedotsh/envy";
  * The smallest useful setup: a schema, one `.env`, done.
  *
  *   pnpm example:single
+ *   pnpm example:single:check
  *
  * Nothing here is required and nothing has to be asked for, so this runs start to finish
  * on a machine that has never seen it, which is the point. Run it twice and the second run
  * writes nothing: the session key is kept, not rotated.
+ *
+ * The second command is this same script in verify mode. It writes nothing at all and
+ * fails if anything on disk is no longer what this script produces, which is what makes it
+ * safe to put in CI or in a hook. envy has no CLI and parses no arguments: the flag is
+ * read here, and `defaults` turns it into the mode every writer below reads.
  */
 const here = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+envy.defaults({ mode: process.argv.includes("--check") ? "verify" : "write" });
 
 const schema = envy.defineConfig({
   app: {

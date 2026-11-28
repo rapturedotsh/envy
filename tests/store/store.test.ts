@@ -1,9 +1,14 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { access, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { defineConfig } from "~/define";
 import { readConfig, writeConfig, writeTemplate } from "~/store";
+import { resetVerify, staleFound } from "~/verify";
 import { withTempDir } from "../helpers/temp";
+
+afterEach(() => {
+  resetVerify();
+});
 
 const schema = defineConfig({
   stripe: {
@@ -253,6 +258,70 @@ describe("writeTemplate", () => {
       await writeTemplate(path, schema);
 
       expect(await readFile(path, "utf8")).toBe(first);
+    });
+  });
+});
+
+describe("writeTemplate in verify mode", () => {
+  it("should leave a template that already holds exactly this untouched", async () => {
+    await withTempDir(async (directory) => {
+      const path = join(directory, "config.template.yml");
+
+      await writeTemplate(path, schema);
+
+      const when = (await stat(path)).mtimeMs;
+
+      await new Promise((wake) => setTimeout(wake, 20));
+      await writeTemplate(path, schema);
+
+      expect((await stat(path)).mtimeMs).toBe(when);
+    });
+  });
+
+  it("should not write a template that is not there", async () => {
+    await withTempDir(async (directory) => {
+      const path = join(directory, "config.template.yml");
+
+      await writeTemplate(path, schema, { mode: "verify" });
+
+      await expect(access(path)).rejects.toThrow();
+    });
+  });
+
+  it("should note a template that is not there", async () => {
+    await withTempDir(async (directory) => {
+      await writeTemplate(join(directory, "config.template.yml"), schema, {
+        cwd: directory,
+        mode: "verify",
+      });
+
+      expect(staleFound()).toEqual([
+        { kind: "file", path: "config.template.yml", found: "absent" },
+      ]);
+    });
+  });
+
+  it("should note a template the schema has moved on from", async () => {
+    await withTempDir(async (directory) => {
+      const path = join(directory, "config.template.yml");
+
+      await writeFile(path, "stripe:\n", "utf8");
+      await writeTemplate(path, schema, { cwd: directory, mode: "verify" });
+
+      expect(staleFound()).toEqual([
+        { kind: "file", path: "config.template.yml", found: "different" },
+      ]);
+    });
+  });
+
+  it("should note nothing when the template is up to date", async () => {
+    await withTempDir(async (directory) => {
+      const path = join(directory, "config.template.yml");
+
+      await writeTemplate(path, schema);
+      await writeTemplate(path, schema, { cwd: directory, mode: "verify" });
+
+      expect(staleFound()).toEqual([]);
     });
   });
 });

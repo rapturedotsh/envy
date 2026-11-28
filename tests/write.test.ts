@@ -1,7 +1,9 @@
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { access, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { defaults, resetDefaults } from "~/defaults";
 import { resetWarnings } from "~/ui/warn";
+import { resetVerify, staleFound } from "~/verify";
 import { GENERATED, write } from "~/write";
 import { capture, setEnv } from "./helpers/output";
 import { withTempDir } from "./helpers/temp";
@@ -12,6 +14,8 @@ afterEach(() => {
   while (undo.length > 0) undo.pop()?.();
 
   resetWarnings();
+  resetVerify();
+  resetDefaults();
 });
 
 function plain(): void {
@@ -171,6 +175,167 @@ describe("write", () => {
       await write(join(cwd, "blocked", "inside.txt"), "x\n");
 
       await expect(write(join(cwd, "blocked"), "x\n")).rejects.toThrow(/blocked/u);
+    });
+  });
+});
+
+describe("write in verify mode", () => {
+  it("should not create a file that is not there", async () => {
+    await withTempDir(async (cwd) => {
+      const path = join(cwd, ".env");
+
+      await write(path, "A=1\n", { mode: "verify" });
+
+      await expect(access(path)).rejects.toThrow();
+    });
+  });
+
+  it("should not create the directories either", async () => {
+    await withTempDir(async (cwd) => {
+      await write(join(cwd, "apps", "web", ".env"), "A=1\n", { mode: "verify" });
+
+      await expect(access(join(cwd, "apps"))).rejects.toThrow();
+    });
+  });
+
+  it("should leave a file that differs byte identical and untouched", async () => {
+    await withTempDir(async (cwd) => {
+      const path = join(cwd, ".env");
+
+      await writeFile(path, "A=1\n", "utf8");
+
+      const before = await stat(path);
+
+      await new Promise((wake) => setTimeout(wake, 20));
+      await write(path, "A=2\n", { mode: "verify" });
+
+      expect(await readFile(path, "utf8")).toBe("A=1\n");
+      expect((await stat(path)).mtimeMs).toBe(before.mtimeMs);
+    });
+  });
+
+  it("should say the file would have changed when it is not there", async () => {
+    await withTempDir(async (cwd) => {
+      const result = await write(join(cwd, ".env"), "A=1\n", { mode: "verify" });
+
+      expect(result.changed).toBe(true);
+      expect(result.written).toBe(false);
+    });
+  });
+
+  it("should say the file would have changed when it holds something else", async () => {
+    await withTempDir(async (cwd) => {
+      const path = join(cwd, ".env");
+
+      await writeFile(path, "A=1\n", "utf8");
+
+      expect((await write(path, "A=2\n", { mode: "verify" })).changed).toBe(true);
+    });
+  });
+
+  it("should say nothing changed when the file already holds exactly this", async () => {
+    await withTempDir(async (cwd) => {
+      const path = join(cwd, ".env");
+
+      await writeFile(path, "A=1\n", "utf8");
+
+      const result = await write(path, "A=1\n", { mode: "verify" });
+
+      expect(result.changed).toBe(false);
+      expect(result.written).toBe(false);
+    });
+  });
+
+  it("should note a file that is not there as never written", async () => {
+    await withTempDir(async (cwd) => {
+      await write(join(cwd, ".env"), "A=1\n", { cwd, mode: "verify" });
+
+      expect(staleFound()).toEqual([{ kind: "file", path: ".env", found: "absent" }]);
+    });
+  });
+
+  it("should note a file that holds something else as out of date", async () => {
+    await withTempDir(async (cwd) => {
+      const path = join(cwd, ".env");
+
+      await writeFile(path, "A=1\n", "utf8");
+      await write(path, "A=2\n", { cwd, mode: "verify" });
+
+      expect(staleFound()).toEqual([{ kind: "file", path: ".env", found: "different" }]);
+    });
+  });
+
+  it("should note nothing when the file already holds exactly this", async () => {
+    await withTempDir(async (cwd) => {
+      const path = join(cwd, ".env");
+
+      await writeFile(path, "A=1\n", "utf8");
+      await write(path, "A=1\n", { cwd, mode: "verify" });
+
+      expect(staleFound()).toEqual([]);
+    });
+  });
+
+  it("should note a path relative to the directory it was given", async () => {
+    await withTempDir(async (cwd) => {
+      await write(join(cwd, "apps", "web", ".env"), "A=1\n", { cwd, mode: "verify" });
+
+      expect(staleFound()[0]?.path).toMatch(/apps.web..env/u);
+    });
+  });
+
+  it("should not warn about overwriting a file it is not going to overwrite", async () => {
+    plain();
+
+    await withTempDir(async (cwd) => {
+      const path = join(cwd, ".env");
+
+      await writeFile(path, "MINE=1\n", "utf8");
+
+      const printed = await capture(() => write(path, generated, { cwd, mode: "verify" }));
+
+      expect(printed).toBe("");
+    });
+  });
+
+  it("should never print what the file would have held", async () => {
+    plain();
+
+    await withTempDir(async (cwd) => {
+      const path = join(cwd, ".env");
+
+      await writeFile(path, "STRIPE_SECRET_KEY=sk_test_old\n", "utf8");
+
+      const printed = await capture(() =>
+        write(path, "STRIPE_SECRET_KEY=sk_test_theRealOne\n", { cwd, mode: "verify" }),
+      );
+
+      expect(printed).not.toContain("sk_test_theRealOne");
+      expect(printed).not.toContain("sk_test_old");
+    });
+  });
+
+  it("should take the mode from the process-wide setting", async () => {
+    defaults({ mode: "verify" });
+
+    await withTempDir(async (cwd) => {
+      const path = join(cwd, ".env");
+
+      await write(path, "A=1\n");
+
+      await expect(access(path)).rejects.toThrow();
+    });
+  });
+
+  it("should let a call write anyway while the run is verifying", async () => {
+    defaults({ mode: "verify" });
+
+    await withTempDir(async (cwd) => {
+      const path = join(cwd, ".env");
+
+      await write(path, "A=1\n", { mode: "write" });
+
+      expect(await readFile(path, "utf8")).toBe("A=1\n");
     });
   });
 });
