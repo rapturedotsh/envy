@@ -59,10 +59,12 @@ newline that varies, and a write that happens when nothing changed.
 
 ### 6. The layering
 
-The order is `envy.json`, `envy.<profile>.json`, `envy.local.json`,
-`envy.<profile>.local.json`, then the environment. Look for a change to it, a key outside
-the base let through while the base is read, a blank in a local file hiding a value from
-beneath it, and a profile name let through that the pattern refuses, `local` included.
+The order is Vite's: `envy.json`, `envy.local.json`, `envy.<profile>.json`,
+`envy.<profile>.local.json`, then the environment. Look for a change to it, a name outside
+the base let through while the base is read, a blank above `envy.json` overriding
+anything, two paths making one name in one file let through, a key the segment pattern
+refuses let through, and a profile name let through that its pattern refuses, `local`
+included.
 
 ### 7. A weakened type guarantee
 

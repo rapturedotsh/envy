@@ -5,9 +5,10 @@ Guide for humans and AI agents working in this repo. Read this before writing co
 ## What this is
 
 `@rapturedotsh/envy` loads and writes layered JSON env files. A committed `envy.json` lists
-every key, `envy.<profile>.json` changes some of them, each developer keeps their own values
-in a gitignored `envy.local.json` (and `envy.<profile>.local.json`), and a real environment
-variable wins over all of them. A repository's own setup script calls `load`, `env` and
+every key, flat or nested, each developer keeps their own values in a gitignored
+`envy.local.json`, `envy.<profile>.json` changes some keys for a profile, and
+`envy.<profile>.local.json` holds a developer's own values for that profile. A real
+environment variable wins over all of them. A repository's own setup script calls `load`, `env` and
 `write` to turn that into the `.env` files its apps read.
 
 It is part of [Rapture.sh](https://rapture.sh) and is MIT licensed.
@@ -23,13 +24,14 @@ and check that a file exists before assuming it.
    key belong in the consumer's script, a few lines each. If a change means a repository
    has to restructure itself around envy's ideas, it is the wrong change. Nothing else in
    this file outranks this.
-2. **Profiles are files, not code.** A profile is `envy.<profile>.json` and
-   `envy.<profile>.local.json`, layered in a fixed order, picked by the `profile` option or
-   `ENVY_PROFILE`. There is no other kind of profile, and no file a profile cannot be
-   expressed in.
+2. **Profiles are files, not code, in Vite's order.** `envy.json`, `envy.local.json`,
+   `envy.<profile>.json`, `envy.<profile>.local.json`, then the environment, later winning,
+   with the profile picked by the `profile` option or `ENVY_PROFILE`. There is no other
+   kind of profile, and no file a profile cannot be expressed in.
 3. **Nothing secret is ever printed.** envy writes nothing to stdout or stderr at all. No
    error message, stack or field of a thrown object may contain a value: name the file, the
-   key, the line and column, never what is there. `JSON.parse` quotes its input in a syntax
+   path and the env name it makes (`web.auth-secret (WEB_AUTH_SECRET)`), the line and
+   column, never what is there. `JSON.parse` quotes its input in a syntax
    error, which is why `parse.ts` exists. This is tested with a secret-looking value, and
    it is the kind of thing that breaks quietly.
 4. **Nothing goes through a shell.** The one process envy starts is git, in `git.ts`,
@@ -45,11 +47,14 @@ and check that a file exists before assuming it.
 7. **Idempotent.** Running a script twice changes nothing. `write` leaves a file that
    already holds exactly this alone, `set` writes nothing when the value is already there,
    `init` never touches a file that exists, and the local file envy writes is byte stable:
-   the base's key order, two spaces, a trailing newline. Every writer has a test that runs
-   it twice.
-8. **The base is the list of keys.** When `envy.json` is read, a key in any other file it
-   does not have is an error. A blank in a local file is a gap, which never hides a value
-   from beneath it; a blank in a committed file is a value.
+   the base's shape and order, two spaces, a trailing newline. Every writer has a test that
+   runs it twice.
+8. **The base is the list of keys, by env name.** A path is its keys joined with `_`, `-`
+   turned into `_`, uppercased, and everything after reading (layering, the typo guard, the
+   environment, `missing`) works on that name. When `envy.json` is read, a name in any
+   other file it does not have is an error. Two paths making one name in one file are an
+   error. A blank means "still to fill in" in `envy.json` and never overrides anything
+   anywhere else.
 9. **No runtime dependencies.** Not one, and no optional peers either.
 
 ## Stack
@@ -91,10 +96,10 @@ parallel jobs.
 src/
   index.ts       the named exports and the public types. no logic.
   load.ts        load and missing
-  local.ts       set and init, the two writers of a local file, and its stable text
-  layers.ts      reading each file, and merging them in order under the typo guard
-  parse.ts       the strict reader for one file, which never quotes its input
-  names.ts       the file names, env names and profile names, and ENVY_PROFILE
+  local.ts       set and init, the two writers of a local file, in the base's shape
+  layers.ts      reading each file, and merging them by env name in order under the guard
+  parse.ts       the strict reader for one file, nested or flat, which never quotes its input
+  names.ts       file, key, env and profile names, a path to its env name, ENVY_PROFILE
   git.ts         the one place a process is spawned: the ignored and committed check
   env.ts         the dotenv renderer and its quoting
   write.ts       the only writer. idempotent.
@@ -161,7 +166,7 @@ Reuse these rather than building another one.
   comes from outside the file, an invariant the caller has to keep, a line that looks
   pointless and is not, or an approach that was tried and failed.
 - **Cite platform behaviour where it is surprising.** `parse.ts` says why it is not
-  `JSON.parse`, and `load.ts` says why `process.env` is checked with `typeof`. Without
+  `JSON.parse`, and `local.ts` says why the objects it builds have no prototype. Without
   those the next person deletes something load-bearing.
 - Nothing commented out, no `TODO` without a linked issue, no changelog inside a file.
 - A stale comment is worse than no comment. If the code moves on, delete the comment.

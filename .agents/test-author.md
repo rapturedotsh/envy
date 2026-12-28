@@ -31,8 +31,9 @@ and assert the mtime is still the old one.
 the bytes are identical and the mtime did not move.
 
 **Every refusal.** Each input envy refuses gets its own case, asserting the message names
-the file and the key: a bad key, a non-string value, a key outside the base, a bad profile
-name, a local file that is committed or not ignored.
+the file and the path with its env name: a bad key, a non-string leaf, two paths making
+one name, a key outside the base, a bad profile name, a local file that is committed or
+not ignored.
 
 **No value in an error.** Put `sk_test_...` in a file broken in the way you are testing,
 make it throw, and assert the value is in none of the message, the stack and the thrown

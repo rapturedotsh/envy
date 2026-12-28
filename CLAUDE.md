@@ -7,9 +7,12 @@ Everything in `AGENTS.md` applies. The points worth repeating:
 - **Primitives, not a framework.** Seven named exports a setup script calls in whatever
   order it likes. No pipeline, no step registry, no lifecycle, no schema, no prompts, no
   adapters. Reaching for any of them is the one way to get this package wrong.
-- **Profiles are built in, as files.** `envy.json`, `envy.<profile>.json`,
-  `envy.local.json`, `envy.<profile>.local.json`, then the environment, later winning.
+- **Profiles are built in, as files, in Vite's order.** `envy.json`, `envy.local.json`,
+  `envy.<profile>.json`, `envy.<profile>.local.json`, then the environment, later winning.
   The profile is the `profile` option or `ENVY_PROFILE`, and `local` is not one.
+- **Keys nest, names are flat.** `{ "web": { "auth-secret": "" } }` is `WEB_AUTH_SECRET`,
+  and everything after reading works on that name. A blank means "still to fill in" in
+  `envy.json` and never overrides anything anywhere else.
 - **Nothing secret is ever printed.** envy prints nothing at all, and no error, stack or
   field of a thrown object holds a value. Never hand a whole file to `JSON.parse`: its
   syntax errors quote the input. `parse.ts` reports a line and a column instead.
