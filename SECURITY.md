@@ -12,68 +12,62 @@ an acknowledgement within a few days.
 
 ## Read this first
 
-envy is a development-time tool that handles secrets on purpose. It asks for them, writes
-them to disk, and hands them to other programs. That is its job, so it is worth being
-precise about where they end up.
+envy is a development-time library that handles secrets on purpose. It reads them out of
+files, writes some of them into a local file, and renders the env files other programs
+read. That is its job, so it is worth being precise about where they end up.
 
-**What envy writes, and where:**
+**What envy reads and writes, and where:**
 
-- `config.yml`, the answers for this machine. Every secret the setup asked for, and every
-  value it generated, is in this file in plain text. It is not encrypted and it is not
-  meant to be. It is gitignored, and envy warns on every load if your `.gitignore` does
-  not cover it.
-- `config.template.yml`, committed. It holds the shape, the descriptions and the
-  `example` values from the declaration. **Never an answer.** A value that came from
-  `config.yml` must not reach the template.
-- Whatever your script passes to `envy.write`. Those files are generated and usually
-  gitignored by the repository that uses envy. envy does not decide that for you, which is
-  why `write` puts a header on them saying they are generated.
+- `envy.json` and `envy.<profile>.json`, committed. They list every key and hold the
+  values everybody shares. A secret does not belong in them, and envy cannot tell whether
+  one is there.
+- `envy.local.json` and `envy.<profile>.local.json`, this machine's own values, in plain
+  text. They are not encrypted and are not meant to be. envy refuses to read one that git
+  would commit, and refuses to write one through `set` or `init` either.
+- Whatever your script passes to `write`. Those files are usually gitignored by the
+  repository that uses envy. envy does not decide that for you, which is why `env` puts a
+  line at the top of each saying it is generated.
 
 **What envy promises not to do:**
 
-- No value is ever printed. A prompt for a value you already gave echoes a truncated hint
-  of it and nothing else. No value reaches a log line, a step label, an error message or a
-  stack trace.
-- Nothing goes through a shell. `envy.cmd` splits a string on whitespace and spawns
-  directly, so a value out of `config.yml` can never be interpreted as a command, an
-  argument separator or a redirect.
-- Nothing is sent anywhere. envy makes HTTP requests only where you call `envy.wait`, to
-  the address you passed, and it reads the status line. There is no telemetry.
+- No value is ever printed. envy writes nothing to stdout or stderr, and no error message,
+  stack or field of anything it throws contains a value, including for a file that is not
+  valid JSON.
+- Nothing goes through a shell. The only process envy starts is git, spawned directly
+  with an argument array, to ask whether a local file is ignored and whether it is
+  tracked.
+- Nothing is sent anywhere. envy makes no network request at all. There is no telemetry.
 - Files are written with the current process umask and nothing more permissive.
 
 ## What does count
 
-- **A secret reaching the template.** Anything that puts an answer from `config.yml` into
-  `config.template.yml`, which is committed.
-- **A secret reaching stdout, stderr, a step label, an error or a stack.** Including
-  through a failing `cmd`, whose captured output is part of the error.
-- **Command injection.** Any path by which a value out of `config.yml`, a schema, or a
-  captured command's output becomes an executed command or an extra argument. `envy.cmd`
-  must never reach a shell.
-- **Path escape.** A section or value name, or a path passed to `write`, that writes
-  outside the directory it was given.
-- **The gitignore warning being wrong in the unsafe direction**, so envy stays quiet about
-  a `config.yml` that git would actually track.
-- **Reading a config file as code.** `config.yml` is data. A YAML feature or a parser
-  option that lets it construct objects or execute anything is a vulnerability.
-- **Supply chain.** envy has no runtime dependencies, and `yaml` is an optional peer, which
-  is part of why.
+- **A secret reaching stdout, stderr, an error, a stack or a field of a thrown object.**
+  Including through a syntax error in a file, or a refusal of a key or a value.
+- **The git check being wrong in the unsafe direction**, so envy reads or writes a local
+  file that git would commit.
+- **Command injection.** Any path by which a file name, a profile name, a key or a value
+  becomes an executed command or an extra argument to git.
+- **Path escape.** A profile name or a key that makes envy read or write outside the
+  directory it was given. Profile names are refused outside `^[a-z0-9][a-z0-9-]*$` for
+  this reason.
+- **Reading a file as code.** Every envy file is data, read by a parser that knows only
+  strings and objects of them, and builds nothing but a map of names to strings.
+- **Supply chain.** envy has no runtime dependencies and no peers, which is part of why.
 
 ## What does not
 
 These are documented behaviour, and reports about them will be closed:
 
-- **`config.yml` is plain text.** It is a local development file holding local development
-  credentials. Encrypting it would mean a key to manage, which is the problem it exists to
-  avoid. If a value is too sensitive to sit in a file on a developer's laptop, it does not
-  belong in a local setup at all.
-- **envy runs the commands your script tells it to.** `scripts/setup.mjs` is code in your
-  repository, and it has the trust you already give the repository.
-- **`cfg.capture` runs a command and keeps what it prints.** You chose the command.
+- **The local files are plain text.** They are local development files holding local
+  development credentials. Encrypting them would mean a key to manage, which is the
+  problem they exist to avoid. If a value is too sensitive to sit in a file on a
+  developer's laptop, it does not belong in a local setup at all.
+- **Outside a git repository, or without git, there is no git check.** There is nothing to
+  commit the file to.
+- **A secret in a committed file.** `envy.json` and `envy.<profile>.json` are committed by
+  design. envy does not know a key from a random string, and does not guess.
 - **A generated file is only as private as where you put it.** envy writes where you ask.
-  Ignoring the output is the repository's job, and the header is the reminder.
-- **No validation of what a credential means.** envy does not know a Stripe key from a
-  random string, and does not call anyone to find out.
+  Ignoring the output is the repository's job.
 
 ## Supported versions
 

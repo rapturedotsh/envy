@@ -12,16 +12,6 @@ concurrency:
 permissions:
   contents: read
 
-# The version job runs on Blacksmith, which needs the Blacksmith GitHub App installed on
-# this repository. Stay on 2vcpu: a job asking for a label this account's plan does not
-# serve, which is any larger size and every `blacksmith-*-arm` label, is accepted and then
-# queues forever rather than failing. The publish job cannot use it, and says why.
-#
-# Blacksmith also intercepts the Actions cache API, and can answer
-# `400 Default branch not found for repository` for a repository it has not picked up yet,
-# which makes the `actions/setup-node` cache step warn. That is their end. Drop the cache
-# line rather than debugging it.
-#
 # The two jobs below are one workflow rather than two files because a trusted publisher on
 # npm is registered against a single workflow filename. Splitting the publish into its own
 # file would mean re-registering it there.
@@ -33,7 +23,7 @@ jobs:
   version:
     name: Version
     if: startsWith(github.ref, 'refs/heads/')
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
@@ -58,10 +48,8 @@ jobs:
   publish:
     name: Publish
     if: startsWith(github.ref, 'refs/tags/v')
-    # Not Blacksmith. The registry rejects a provenance statement built anywhere but a
-    # GitHub hosted runner, and Blacksmith is self-hosted as far as it is concerned, so a
-    # publish from there fails with
-    # `422 ... Unsupported GitHub Actions runner environment: "self-hosted"`.
+    # Has to stay on a GitHub hosted runner: npm rejects provenance from a self-hosted one
+    # with `422 ... Unsupported GitHub Actions runner environment: "self-hosted"`.
     runs-on: ubuntu-latest
     permissions:
       contents: read

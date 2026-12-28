@@ -13,19 +13,10 @@ concurrency:
 permissions:
   contents: read
 
-# Every Linux job here runs on Blacksmith, which needs the Blacksmith GitHub App installed
-# on this repository. Stay on 2vcpu: a job asking for a label this account's plan does not
-# serve, which is any larger size and every `blacksmith-*-arm` label, is accepted and then
-# queues forever rather than failing.
-#
-# Blacksmith also intercepts the Actions cache API, and can answer
-# `400 Default branch not found for repository` for a repository it has not picked up yet,
-# which makes the `actions/setup-node` cache step warn. That is their end. Drop the cache
-# line rather than debugging it.
 jobs:
   lint:
     name: Lint
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -38,7 +29,7 @@ jobs:
 
   typecheck:
     name: Typecheck
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -49,22 +40,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
 
-  # Both platforms, because spawning, path handling and line endings are where this breaks
-  # first and the failures are never subtle.
+  # Both platforms, because spawning git, path handling and line endings are where this
+  # breaks first and the failures are never subtle.
   test:
     name: Test (${{ matrix.os }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The name is spelled out above rather than left to GitHub to append, because the
-          # required status check is `Test (ubuntu-latest)` and the runner has to be able to
-          # change without the context name changing with it.
-          - os: ubuntu-latest
-            runner: blacksmith-2vcpu-ubuntu-2404
-          - os: windows-latest
-            runner: windows-latest
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -77,7 +61,7 @@ jobs:
 
   types:
     name: Type tests
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -88,12 +72,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:types
 
-  # The examples import the package by name and run against src/, with no TTY, so they are
-  # the first thing to break when the public surface moves or something starts asking a
-  # question it cannot ask in a pipeline.
+  # The examples import the package by name and run against src/, inside this repository's
+  # own work tree, so they are the first thing to break when the public surface moves or
+  # the git check stops agreeing with a nested .gitignore.
   examples:
     name: Examples
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -109,7 +93,7 @@ jobs:
   # tell us.
   package:
     name: Package
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

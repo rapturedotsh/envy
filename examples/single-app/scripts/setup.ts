@@ -1,77 +1,33 @@
-import { dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { envy } from "@rapturedotsh/envy";
+import { env, init, load, missing, set, write } from "@rapturedotsh/envy";
 
 /**
- * The smallest useful setup: a schema, one `.env`, done.
+ * The smallest useful setup: envy.json, a local file, one `.env`.
  *
  *   pnpm example:single
- *   pnpm example:single:check
  *
- * Nothing here is required and nothing has to be asked for, so this runs start to finish
- * on a machine that has never seen it, which is the point. Run it twice and the second run
- * writes nothing: the session key is kept, not rotated.
- *
- * The second command is this same script in verify mode. It writes nothing at all and
- * fails if anything on disk is no longer what this script produces, which is what makes it
- * safe to put in CI or in a hook. envy has no CLI and parses no arguments: the flag is
- * read here, and `defaults` turns it into the mode every writer below reads.
+ * The first run creates envy.local.json with the keys still to fill in and generates the
+ * session secret into it. Every run after that writes nothing at all, because the secret is
+ * kept and `.env` already holds exactly this.
  */
-const here = join(dirname(fileURLToPath(import.meta.url)), "..");
+const cwd = fileURLToPath(new URL("..", import.meta.url));
 
-envy.defaults({ mode: process.argv.includes("--check") ? "verify" : "write" });
+init({ cwd });
 
-const schema = envy.defineConfig({
-  app: {
-    title: "The app",
-    values: {
-      name: { describe: "Shown in the page title.", default: "My app" },
-      port: { describe: "What the dev server listens on.", default: "3000" },
-    },
-  },
+if (load({ cwd }).SESSION_SECRET === "") {
+  set("SESSION_SECRET", randomBytes(32).toString("base64url"), { cwd });
+}
 
-  session: {
-    title: "Session",
-    values: {
-      sealKey: {
-        describe: "Seals the session cookie. Generated once and kept.",
-        generate: { bytes: 32 },
-      },
-    },
-  },
+const values = load({ cwd });
 
-  analytics: {
-    title: "Analytics",
-    values: {
-      projectToken: {
-        describe: "Sends page views to your analytics project.",
-        where: "your analytics dashboard, Settings, Project",
-        example: "phc_",
-        without: "analytics stays off",
-      },
-    },
-  },
-});
+write(join(cwd, ".env"), env(values));
 
-await envy.ui.run("Single app", async () => {
-  const cfg = await envy.load(schema, { cwd: here });
+const blank = missing(values);
 
-  const port = cfg.get("app.port");
-
-  await envy.ui.step("Writing .env", () =>
-    envy.write(
-      join(here, ".env"),
-      envy.env({
-        App: {
-          APP_NAME: cfg.get("app.name"),
-          APP_URL: `http://localhost:${port}`,
-          PORT: port,
-        },
-        Session: cfg.env("session"),
-        Analytics: cfg.env("analytics"),
-      }),
-    ),
-  );
-
-  envy.ui.ready({ app: `http://localhost:${port}` }, { next: "pnpm dev" });
-});
+console.log(
+  blank.length === 0
+    ? "Wrote .env."
+    : `Wrote .env. Still blank, to fill in in envy.local.json: ${blank.join(", ")}.`,
+);

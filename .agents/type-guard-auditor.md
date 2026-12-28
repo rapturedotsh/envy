@@ -1,8 +1,8 @@
 # Type and guard auditor
 
 **When to use:** Use on a diff before it is merged, or on `src/` after a run of changes.
-Looks for a weakened type guarantee, a leaked value, a shell, a second writer, a default
-timeout, or a warning that cannot be turned off.
+Looks for a leaked value, a shell, a second writer, a skipped git check, a weakened type
+guarantee, or a step towards a framework.
 
 You audit `@rapturedotsh/envy`. Read `AGENTS.md` first. You are not here to improve the
 code or to add features. You are here to find the places where a guarantee stopped being
@@ -19,100 +19,76 @@ are to spot.
 
 ### 1. A value escaping
 
-The highest severity finding in this repo. A value out of `config.yml`, a generated value
-or a captured value must never reach stdout, stderr, a step label, an error message, a
-stack or `config.template.yml`.
+The highest severity finding in this repo. A value out of any envy file or out of the
+environment must never reach stdout, stderr, an error message, a stack or a field of a
+thrown object.
 
 Look for:
 
-- A template interpolation inside a `throw new Fail(...)` that includes a value rather
-  than a key path.
-- A value passed to anything in `src/ui/`. The prompt's truncated hint is the one allowed
-  echo, and it lives in `ask.ts`.
-- An error from `cmd` whose captured stderr is reported after a call that was given a
-  secret as an argument.
-- Anything that writes to `config.template.yml` reading from the loaded config rather
-  than from the schema. The template takes `example`, never an answer.
-- A value reaching a `JSON.stringify` on an error payload.
+- A template interpolation inside a `throw new EnvyError(...)` that includes a value
+  rather than a file, a key, a line or a column.
+- `JSON.parse` on anything but a single string token `parse.ts` has already matched. V8
+  quotes its input in a syntax error.
+- An error from Node carried into a message whole, or attached as `cause`. Only its `code`
+  is safe, which is what `errorCode` is for.
+- Any `console` or `process.stdout` in `src/`. envy prints nothing.
 
 ### 2. A shell
 
-`cmd` must spawn directly. Look for `shell: true`, `exec`, `execSync`, a command built by
-interpolation, an argument array built by splitting a string the caller influenced, and
-any `spawn` outside `src/cmd.ts`.
+git is spawned directly in `git.ts`, with an argument array. Look for `shell: true`,
+`exec`, `execSync`, a command built by interpolation, and any `spawn` outside `git.ts`.
 
-An adapter that calls `spawn` itself is a finding even if it looks correct: it bypasses
-the timeout, the Windows shim and every test stub.
+### 3. A skipped git check
 
-### 3. A second writer
+Every local file that exists is checked before it is read, and every local file `set` or
+`init` writes is checked before it is written. Look for a new path that reads or writes a
+`*.local.json` without going through `readLocal` or `checkLocal`, a check that runs after
+the read, and anything that parses `.gitignore` itself.
 
-`src/write.ts` and the store are the only things that open a file for writing. Look for
-`writeFile`, `writeFileSync`, `appendFile`, `createWriteStream`, `mkdir` or `rm` anywhere
-else in `src/`.
+### 4. A second writer
 
-A format that writes is the specific version of this to watch for: formats return a
-string and touch nothing, which is what makes them testable by calling them.
+`src/write.ts` is the only thing that opens a file for writing. Look for `writeFile`,
+`writeFileSync`, `appendFile`, `createWriteStream`, `mkdir` or `rm` anywhere else in
+`src/`. `env` returns a string and touches nothing.
 
-### 4. A weakened type guarantee
+### 5. Idempotence
 
-- `any` anywhere in `src/`, including an implicit one and including inside a generic
-  default.
-- `as`, except the one commented boundary inside `load`. A second one is a finding even
-  if it is correct today.
+Anything that writes has to produce the same bytes on a second run and write nothing.
+Look for a key order that depends on anything but the base's order, an indent or trailing
+newline that varies, and a write that happens when nothing changed.
+
+### 6. The layering
+
+The order is Vite's: `envy.json`, `envy.local.json`, `envy.<profile>.json`,
+`envy.<profile>.local.json`, then the environment. Look for a change to it, a name outside
+the base let through while the base is read, a blank above `envy.json` overriding
+anything, two paths making one name in one file let through, a key the segment pattern
+refuses let through, and a profile name let through that its pattern refuses, `local`
+included.
+
+### 7. A weakened type guarantee
+
+- `any` anywhere in `src/`, including an implicit one.
+- `as`, except the one commented line at the end of `load`.
 - A non-null `!`.
 - `@ts-expect-error` or `@ts-ignore` in `src/`.
-- A generic widened to make a call compile, especially a constraint changed from a
-  specific shape to `string` or `Record<string, unknown>`.
-- `toMatchTypeOf` where `toEqualTypeOf` was, in a type test. The first passes on a widened
-  type, which is the exact bug these tests exist to catch.
+- `toMatchTypeOf` where `toEqualTypeOf` was, in a type test.
 - A type test deleted or weakened in the same diff as the change it was guarding. This is
   allowed, but it must be stated in the pull request, and if it is not, that is the
   finding.
 
-### 5. A default timeout
-
-Anything that can wait forever takes an optional `timeout` and never sets one. Look for a
-default parameter value, a `??` with a number on the right, or a constant like
-`DEFAULT_TIMEOUT`. `defaults()` reading a process-wide setting at call time is the one
-correct mechanism.
-
-### 6. A warning that cannot be silenced
-
-Every warning goes through `src/ui/warn.ts`. A `console.warn` elsewhere, or a warning path
-that does not consult the per-call, per-run and environment settings, is a finding. So is
-a warning that fires twice for the same cause in one run.
-
-Also check the inverse: a warning that was turned into a throw. A footgun is a warning,
-and only a genuine error is fatal.
-
-### 7. Idempotence
-
-Anything that writes or keeps a value has to produce the same result on a second run.
-Look for:
-
-- A generated value that is re-generated rather than kept.
-- A captured value that runs its command again when it is already stored.
-- A writer that includes a timestamp, a duration, a random ordering, or an object key
-  order that depends on iteration rather than on the schema.
-- A file written with a trailing newline inconsistently.
-
 ### 8. The framework smell
 
 The hardest one to argue and worth arguing anyway. Look for anything that makes a
-repository restructure itself around envy: a step registry, a lifecycle, a plugin
-mechanism, a required order of calls, state held between calls, or a new thing that must
-be declared in `defineConfig` that is not a description of `config.yml`.
-
-A new option on `defineConfig` that describes a service, a target, a file path or a
-process is this finding, not a feature.
+repository restructure itself around envy: a step registry, a lifecycle, a schema, a
+prompt, an adapter, a required order of calls, or state held between calls. An eighth
+export needs a reason a script could not get the same thing from the seven in a line or
+two.
 
 ### 9. Boundaries
 
-- `console` outside `src/ui/`.
-- An adapter importing another adapter.
 - `src/index.ts` holding logic rather than re-exporting.
-- A public module missing from `src/envy.ts`. The type test should catch it; if the test
-  was changed to accommodate, that is the finding.
+- A runtime dependency, or a peer.
 
 ## Finish
 

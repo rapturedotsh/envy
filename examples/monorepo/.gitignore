@@ -1,0 +1,3 @@
+# What each developer fills in, and what the setup writes. Never committed.
+*.local.json
+.env*

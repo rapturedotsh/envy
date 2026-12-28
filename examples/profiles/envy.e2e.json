@@ -1,0 +1,5 @@
+{
+  "DATABASE_URL": "postgres://postgres:postgres@localhost:5433/app_e2e",
+  "EMAIL_API_KEY": "key-for-the-local-mail-stand-in",
+  "SEED_DATABASE": "true"
+}

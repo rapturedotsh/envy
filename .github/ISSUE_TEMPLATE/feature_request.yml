@@ -5,21 +5,21 @@ body:
   - type: markdown
     attributes:
       value: >
-        envy is a library of primitives, not a framework. The settled non-goals are a
-        pipeline or step DSL, a secret manager, remote config, process supervision and a
-        runtime `.env` loader. If your idea is one of those, say why it cannot be a few
-        lines in the setup script itself, because that is the bar.
+        envy is a small library of primitives, not a framework. The settled non-goals are
+        prompts, a schema, a pipeline or step DSL, adapters around other CLIs, a secret
+        manager, remote config, encryption, process supervision and any format but plain
+        JSON. If your idea is one of those, say why it cannot be a few lines in the setup
+        script itself, because that is the bar.
 
   - type: dropdown
     id: kind
     attributes:
       label: What kind of thing is it
       options:
-        - A new adapter (something setup routinely shells out to)
-        - A new format for write()
-        - A new warning
-        - Something on the schema (defineConfig)
-        - Better prompts or output
+        - How the files are read or layered
+        - Something set or init should do
+        - Something about env or write
+        - A clearer error
         - Something else
     validations:
       required: true
@@ -59,4 +59,4 @@ body:
       options:
         - label: It does not need envy to own the order my script runs things in
         - label: It does not need a runtime dependency
-        - label: It can be tested without docker, a network or a shell
+        - label: It can be tested in a temp directory, with no network and no shell
