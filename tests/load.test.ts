@@ -11,8 +11,8 @@ type Source = "envy.json" | "envy.e2e.json" | "envy.local.json" | "envy.e2e.loca
 
 const order: Source[] = [
   "envy.json",
-  "envy.e2e.json",
   "envy.local.json",
+  "envy.e2e.json",
   "envy.e2e.local.json",
   "env",
 ];
@@ -107,6 +107,19 @@ describe("load", () => {
     files(cwd, { "envy.json": { A: "" }, "envy.local.json": { A: "" } });
 
     expect(load({ cwd }).A).toBe("");
+  });
+
+  it("should let a committed profile win over a developer's own envy.local.json", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.json": { DATABASE_URL: "postgres://localhost:5432/app" },
+      "envy.local.json": { DATABASE_URL: "postgres://localhost:6543/mine" },
+      "envy.e2e.json": { DATABASE_URL: "postgres://localhost:5433/e2e" },
+    });
+
+    expect(load({ cwd }).DATABASE_URL).toBe("postgres://localhost:6543/mine");
+    expect(load({ cwd, profile: "e2e" }).DATABASE_URL).toBe("postgres://localhost:5433/e2e");
   });
 
   it("should take envy.json alone when no other file is there", () => {

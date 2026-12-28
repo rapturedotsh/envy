@@ -288,6 +288,19 @@ describe("init", () => {
     expect(JSON.parse(text(cwd, "envy.e2e.local.json"))).toEqual({ B: "" });
   });
 
+  it("should list for a profile only what nothing beneath its local file fills in", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.json": { A: "", B: "", C: "" },
+      "envy.local.json": { A: "local" },
+      "envy.e2e.json": { B: "e2e" },
+    });
+    init({ cwd, profile: "e2e" });
+
+    expect(JSON.parse(text(cwd, "envy.e2e.local.json"))).toEqual({ C: "" });
+  });
+
   it("should write blanks that do not hide what a profile fills in", () => {
     const cwd = tempDir();
 

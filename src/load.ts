@@ -16,8 +16,9 @@ export type LoadOptions = {
 };
 
 /**
- * Read and merge the files, later winning, then let a real environment variable of the
- * same name win over all of them. Only names some file has are looked up in the
+ * Read and merge the files, later winning, in Vite's order: `envy.json`, `envy.local.json`,
+ * `envy.<profile>.json`, `envy.<profile>.local.json`. Then let a real environment variable
+ * of the same name win over all of them. Only names some file has are looked up in the
  * environment: envy cannot know which of everything else in it is meant for this.
  *
  * `TKey` names the keys for the compiler and checks nothing at run time. The base is what
@@ -29,10 +30,17 @@ export function load<TKey extends string = string>(
   const cwd = options.cwd ?? process.cwd();
   const profile = resolveProfile(options.profile);
   const base = options.base ?? true;
-  const locals = profile === undefined ? [LOCAL] : [LOCAL, localFile(profile)];
+  const below = base ? [readBase(cwd)] : [];
+  const locals = readLocal(cwd, profile === undefined ? [LOCAL] : [LOCAL, localFile(profile)]);
+  const overlay = base ? readOverlay(cwd, profile) : [];
 
   const merged = merge(
-    [...(base ? [readBase(cwd), ...readOverlay(cwd, profile)] : []), ...readLocal(cwd, locals)],
+    [
+      ...below,
+      ...locals.filter((layer) => layer.file === LOCAL),
+      ...overlay,
+      ...locals.filter((layer) => layer.file !== LOCAL),
+    ],
     base,
   );
 

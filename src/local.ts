@@ -77,8 +77,9 @@ export function set(key: string, value: string, options: LocalOptions = {}): boo
  * developer has the list of what to fill in. Never touches a file that is already there.
  * Returns whether it created one.
  *
- * Beneath it means the committed files and, for a profile's local file, `envy.local.json`
- * too, so the list is only what is still to fill in for that profile.
+ * Beneath `envy.local.json` is `envy.json`. Beneath a profile's local file are `envy.json`,
+ * `envy.local.json` and `envy.<profile>.json`, so the list is only what is still to fill in
+ * for that profile.
  */
 export function init(options: LocalOptions = {}): boolean {
   const cwd = options.cwd ?? process.cwd();
@@ -91,7 +92,7 @@ export function init(options: LocalOptions = {}): boolean {
 
   const base = readBase(cwd);
   const beneath = profile === undefined ? [] : readLocal(cwd, [LOCAL]);
-  const merged = merge([base, ...readOverlay(cwd, profile), ...beneath], true);
+  const merged = merge([base, ...beneath, ...readOverlay(cwd, profile)], true);
   const blank = new Map([...merged].filter(([, value]) => value === ""));
 
   return write(join(cwd, file), render(blank, base.entries));
