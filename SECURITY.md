@@ -51,7 +51,7 @@ read. That is its job, so it is worth being precise about where they end up.
   directory it was given. Profile names are refused outside `^[a-z0-9][a-z0-9-]*$` for
   this reason.
 - **Reading a file as code.** Every envy file is data, read by a parser that knows only
-  objects of strings.
+  strings and objects of them, and builds nothing but a map of names to strings.
 - **Supply chain.** envy has no runtime dependencies and no peers, which is part of why.
 
 ## What does not
