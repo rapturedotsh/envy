@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { load } from "~/load";
 import { init, set } from "~/local";
 import { files, repo, setEnv, tempDir, track } from "./helpers/temp";
 
@@ -285,6 +286,15 @@ describe("init", () => {
     init({ cwd, profile: "e2e" });
 
     expect(JSON.parse(text(cwd, "envy.e2e.local.json"))).toEqual({ B: "" });
+  });
+
+  it("should write blanks that do not hide what a profile fills in", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { A: "", B: "" }, "envy.e2e.json": { A: "e2e" } });
+    init({ cwd });
+
+    expect(load({ cwd, profile: "e2e" })).toEqual({ A: "e2e", B: "" });
   });
 
   it("should take the profile from ENVY_PROFILE", () => {

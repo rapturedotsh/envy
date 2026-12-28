@@ -78,8 +78,7 @@ export function set(key: string, value: string, options: LocalOptions = {}): boo
  * Returns whether it created one.
  *
  * Beneath it means the committed files and, for a profile's local file, `envy.local.json`
- * too: a blank written into `envy.<profile>.local.json` would otherwise hide a value the
- * developer already has in their own.
+ * too, so the list is only what is still to fill in for that profile.
  */
 export function init(options: LocalOptions = {}): boolean {
   const cwd = options.cwd ?? process.cwd();

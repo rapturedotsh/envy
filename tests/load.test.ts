@@ -77,6 +77,36 @@ describe("load", () => {
     expect(load({ cwd, profile: "e2e" })[KEY]).toBe("higher");
   });
 
+  it.each([
+    ["envy.local.json", "envy.json"],
+    ["envy.local.json", "envy.e2e.json"],
+    ["envy.e2e.local.json", "envy.e2e.json"],
+    ["envy.e2e.local.json", "envy.local.json"],
+  ])("should not let a blank in %s hide the value in %s", (blank, beneath) => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { A: "" } });
+    files(cwd, { [beneath]: { A: "beneath" }, [blank]: { A: "" } });
+
+    expect(load({ cwd, profile: "e2e" }).A).toBe("beneath");
+  });
+
+  it("should keep a blank in a local file when nothing beneath it has a value", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { A: "" }, "envy.local.json": { A: "" } });
+
+    expect(load({ cwd }).A).toBe("");
+  });
+
+  it("should let a blank in a profile's committed file blank the base's value", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { A: "shared" }, "envy.e2e.json": { A: "" } });
+
+    expect(load({ cwd, profile: "e2e" }).A).toBe("");
+  });
+
   it("should take envy.json alone when no other file is there", () => {
     const cwd = tempDir();
 
