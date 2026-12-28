@@ -48,7 +48,6 @@ export function load<TKey extends string = string>(
     for (const key of merged.keys()) {
       const value = process.env[key];
 
-      // A type check rather than `undefined`, because `process.env.__proto__` is an object.
       if (typeof value === "string") merged.set(key, value);
     }
   }
