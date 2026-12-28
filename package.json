@@ -1,6 +1,6 @@
 {
   "name": "@rapturedotsh/envy",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Layered JSON env files for a repository: a committed envy.json with every key, profiles on top, a gitignored envy.local.json per developer, and the dotenv files your apps read. No dependencies, no prompts, no schema.",
   "keywords": [
     "env",
