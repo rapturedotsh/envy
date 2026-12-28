@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/rapturedotsh/envy/security/advisories/new
+    about: Report privately, not as a public issue. Read SECURITY.md first.
+  - name: Leaked a credential
+    url: https://github.com/rapturedotsh/envy/security/advisories/new
+    about: Rotate the value first, then tell us privately. Never paste it in an issue.
+  - name: Rapture.sh
+    url: https://rapture.sh
+    about: The wider project this package belongs to.

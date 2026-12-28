@@ -1,8 +1,8 @@
 # Contributing to @rapturedotsh/envy
 
 Thanks for being here. You do not need permission to start, though opening an issue first
-is a good way to talk something through. A new adapter, or a format that `write` should
-know how to render, is the most useful place to begin.
+is a good way to talk something through. A clearer error message, a platform where the git
+check answers wrongly, or a sharper example is the most useful place to begin.
 
 ## The contract
 
@@ -15,38 +15,35 @@ commit messages.
 
 Two rules outrank everything else here.
 
-> **Primitives, not a framework.** envy is a library of functions a setup script calls, in
-> the order the script chooses. There is no pipeline, no step registry, no lifecycle and
-> no config format a repository has to express itself in. The only declaration is
-> `defineConfig`, and it describes `config.yml` and nothing else. If a change means a
-> repository has to restructure itself around envy's ideas, it is the wrong change.
+> **Primitives, not a framework.** envy is seven functions a setup script calls, in the
+> order the script chooses. There is no pipeline, no step registry, no lifecycle, no
+> schema, no prompt and no adapter. The files are plain JSON, layered in one fixed order.
+> If a change means a repository has to restructure itself around envy's ideas, it is the
+> wrong change.
 
-> **Nothing secret is printed, and nothing goes through a shell.** A value out of
-> `config.yml` must never reach stdout, an error, a stack, a step label or the committed
-> template, and must never be able to become a command. Both of these are tested, and
-> both are the kind of thing that breaks quietly.
+> **Nothing secret is printed, and nothing goes through a shell.** envy prints nothing at
+> all, no value reaches an error, a stack or anything thrown, and the one process it
+> starts is git, with an argument array. Both of these are tested, and both are the kind
+> of thing that breaks quietly.
 
 ## Good contributions
 
-- **A new adapter.** Something developers routinely shell out to during setup: a database
-  CLI, a cloud emulator, a migration tool. It wraps `cmd`, takes a `timeout`, maps a
-  failure to a message that says what to look at, and spawns nothing a test cannot stub.
-  `.agents/adapter-builder.md` is the playbook.
-- **A format.** A renderer that turns a value into a string, the way `env`, `yaml` and
-  `json` do. It must touch no disk, so it is testable by calling it.
-- **A warning.** Something that is a footgun rather than an error, that envy can detect
-  honestly and say in one yellow block, and that can be turned off like the rest.
-- **Prompt and output work.** This is the only part of envy a developer actually sees, so
-  a clearer question or a better failure message is a real contribution.
+- **A clearer refusal.** Every error names the file and the key and says what to do. If
+  one left you guessing, that is a bug.
+- **The git check.** A setup where git says a local file is safe and it is not, or the
+  other way round, is worth an issue with the `.gitignore` that caused it.
 - **Windows.** Spawning, path handling and line endings are where this breaks first, and
   the people who notice are usually the ones who can fix it.
+- **An example.** A shape of repository the three in `examples/` do not cover, as long as
+  it runs in CI with nothing running.
 - **Documentation.** If something took you an hour to work out, that is a bug in the
   README.
 
 Not sure if an idea fits? Open an issue describing it. That is cheaper than building it
-and finding out. The settled non-goals: no pipeline or step DSL, no secret manager, no
-remote config, no process supervision, no `.env` runtime loader. envy writes the files and
-exits.
+and finding out. The settled non-goals: no prompts, no schema, no pipeline or step DSL, no
+adapters around other CLIs, no secret manager, no remote config, no encryption, no process
+supervision, and no file format but plain JSON. Each of those is either a few lines in the
+script that calls envy, or a different tool.
 
 ## Setup
 
@@ -63,13 +60,14 @@ pnpm test:watch
 
 `examples/` holds small fake repositories that use the package the way a caller does,
 against `src/` rather than a build. It is the quickest way to see a change from the
-outside, and the ones that need nothing running are run in CI:
+outside, and every one of them runs in CI:
 
 ```bash
 pnpm examples
 ```
 
-They write into a temporary copy, so running them leaves your tree clean.
+Everything they write is gitignored by the `.gitignore` next to it, so running them
+leaves your tree clean.
 
 ## Checks
 
@@ -106,33 +104,29 @@ pre-commit hook formats staged files, so a commit should never fail on formattin
 
 Two tiers.
 
-**Runtime tests** live in `tests/`, in a tree that mirrors `src/`. Nothing in them is
-real: no docker, no network, no shell, no writing outside a temporary directory. `cmd` is
-tested against a stubbed spawn, `wait` against a stubbed fetch with fake timers, a format
-by calling it and asserting on the string, the store against a temp directory.
+**Runtime tests** live in `tests/`, one file per module a caller reaches. Each test makes
+its own temp directory and touches nothing outside it: no network, no shell, no reading
+your own `.gitignore`. The one real process is git, run in that temp directory, because
+the git check is git's own answer.
 
 **Type tests** live in `tests/types/` and run under `vitest --typecheck`. Most of them are
-negative: they assert that `cfg.get("stripe.typo")` does not compile. A feature that adds
-type surface is not done until a type test would fail without it.
+negative: they assert that `load<"API_URL">().API_ULR` does not compile. A change that
+adds type surface is not done until a type test would fail without it.
 
 Every test name starts with `should`. Coverage has a floor in `vitest.config.mts`: raise
 it when the suite rises, never lower it to make a change pass. See `AGENTS.md` for the
 rest.
 
-Two things every contribution touching a writer or a kept value has to prove:
+Two things every contribution has to keep proving:
 
-- **Idempotence.** Run it twice, assert the second run changed nothing.
-- **No TTY.** Assert it does not ask, reports what is missing, and exits cleanly.
+- **Idempotence.** Run a writer twice, assert the second run wrote nothing.
+- **No value in an error.** Put a secret-looking value in a broken file, assert it is in
+  nothing that was thrown.
 
 ## Dependencies
 
-Default answer is no. envy has no runtime dependencies, and the adapters spawn CLIs rather
-than importing SDKs, which is what keeps it that way. `yaml` is an **optional peer
-dependency**, needed only for the YAML store and the YAML format: installing
-`@rapturedotsh/envy` must not install anything.
-
-If something genuinely needs a package, it is an optional peer too. Say so in the PR
-description and add it to the peer dependency meta.
+The answer is no. envy has no runtime dependencies and no peers, and installing
+`@rapturedotsh/envy` must not install anything else.
 
 ## Commits
 
@@ -140,8 +134,8 @@ Commit messages are `feat: ...` or `fix: ...` and **at most two sentences**. No 
 prefixes, no essays, no emoji.
 
 ```
-feat: add the docker compose adapter
-fix: keep a generated value when the config file is rewritten
+feat: add missing, for the keys still blank after a load
+fix: refuse a local file that a negation in .gitignore brings back
 ```
 
 No `Co-Authored-By:` trailers and no tool or AI attribution footers, in commit messages or
@@ -156,5 +150,5 @@ Branches: `feat/<short-name>` or `fix/<short-name>`, cut from `main`.
 - Type tests for new type surface, a regression test for any bug fixed.
 - A changeset (`pnpm changeset`) for anything users would notice. Patch for a fix, minor
   for a feature, major for a change to the guarantees in the README.
-- Never include a real credential, a real `config.yml`, or anything out of one. If you do
-  it by accident, say so and rotate the value.
+- Never include a real credential, a real `envy.local.json`, or anything out of one. If
+  you do it by accident, say so and rotate the value.
