@@ -1,6 +1,6 @@
 ---
 name: type-guard-auditor
-description: Use on a diff before it is merged, or on src/ after a run of changes. Looks for a weakened type guarantee, a leaked value, a shell, a second writer, a default timeout, or a warning that cannot be turned off.
+description: Use on a diff before it is merged, or on src/ after a run of changes. Looks for a leaked value, a shell, a second writer, a skipped git check, a weakened type guarantee, or a step towards a framework.
 tools: Read, Glob, Grep, Bash
 ---
 
