@@ -243,16 +243,9 @@ overrides any global default, including a tool's own.
 Nothing in this repository names a private repository, an employer or an internal
 project.
 
-Every Linux job runs on Blacksmith, at `blacksmith-2vcpu-ubuntu-2404`, which needs the
-Blacksmith app installed on the repository. Only 2vcpu is served on this account: a larger
-size, or any `blacksmith-*-arm` label, is accepted and then queues forever instead of
-failing, which is a slow way to find out.
-
-**The publish job is the exception and runs on `ubuntu-latest`.** The registry rejects a
-provenance statement built anywhere but a GitHub hosted runner, and Blacksmith is
-self-hosted as far as it is concerned, so a publish from there fails with `422 ...
-Unsupported GitHub Actions runner environment: "self-hosted"`. Provenance is most of the
-point of trusted publishing, so the runner gives way rather than the provenance.
+Every job runs on GitHub's hosted runners. The publish job has to: the registry rejects a
+provenance statement built on a self-hosted runner, Blacksmith included, with `422 ...
+Unsupported GitHub Actions runner environment: "self-hosted"`.
 
 `release.yml` is two jobs gated on the ref, not one, because `changeset version` rewrites
 `package.json` in the tree it runs in: a single job can either open the version pull
