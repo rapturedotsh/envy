@@ -43,25 +43,25 @@ Later wins:
 | | File | Committed | Holds |
 | --- | --- | --- | --- |
 | 1 | `envy.json` | yes | every key that exists, with the values everybody shares |
-| 2 | `envy.<profile>.json` | yes | what a profile changes, such as `envy.e2e.json` |
-| 3 | `envy.local.json` | no | this developer's own values and secrets |
+| 2 | `envy.local.json` | no | this developer's own values and secrets |
+| 3 | `envy.<profile>.json` | yes | what a profile changes, such as `envy.e2e.json` |
 | 4 | `envy.<profile>.local.json` | no | this developer's own values for that profile only |
 | 5 | the environment | | a variable of the same name wins over every file |
 
-This is the layering of Vite's `.env` modes, in JSON: the same four files, and a real
-environment variable winning over all of them. One difference is deliberate: here a
-developer's own `envy.local.json` wins over a committed profile, where Vite puts
-`.env.[mode]` above `.env.local`. A value that has to win inside one profile alone goes in
+This is Vite's order for its `.env` modes, in JSON: `.env`, `.env.local`, `.env.[mode]`,
+`.env.[mode].local`, and a real environment variable over all of them. A profile wins over
+a developer's general local values, so the e2e stack keeps its own database whatever
+somebody points their everyday one at. A value for one profile on one machine goes in
 `envy.<profile>.local.json`.
 
 `envy.json` is the list of every key. A key in any other file that `envy.json` does not
 have is an error naming the file and the key, which is what turns a typo into a failure
-rather than a value nothing reads. A value of `""` in `envy.json` means each developer
-fills it in.
+rather than a value nothing reads.
 
-A blank in a local file is a gap still to fill rather than a value, so it never hides a
-value from a file beneath it. A blank in a committed profile is a value like any other: it
-says that under this profile, each developer brings their own.
+A value of `""` in `envy.json` means each developer fills it in. Anywhere else, a blank
+never overrides anything: it leaves the value from the files beneath it alone. So the
+blanks `init` writes are safe, and the list of what is still to fill in is the list of
+blanks in `envy.json` that nothing above has filled.
 
 The profile comes from the `profile` option, or from `ENVY_PROFILE` when the call gives
 none. `profile: ""` asks for no profile, whatever `ENVY_PROFILE` says. A profile name is
@@ -77,21 +77,40 @@ Every local file has to be gitignored. One line covers all of them:
 ## The format
 
 Plain JSON, the way `package.json` and `vercel.json` are: no comments, no trailing commas.
-One flat object, whose keys are env names exactly as they are written
-(`^[A-Za-z_][A-Za-z0-9_]*$`) and whose values are strings.
+One object, whose values are strings or objects like it, nested as deep as you like.
 
 ```json
 {
-  "API_URL": "http://localhost:4000",
-  "DATABASE_URL": "postgres://postgres:postgres@localhost:5432/app",
   "PORT": "3000",
-  "STRIPE_SECRET_KEY": ""
+  "database-url": "postgres://postgres:postgres@localhost:5432/app",
+  "web": {
+    "url": "http://localhost:3000",
+    "auth-secret": ""
+  },
+  "stripe": {
+    "secret-key": ""
+  }
 }
 ```
 
-No sections, no nesting, no conversion of names and no schema. A port is `"3000"`, not
-`3000`, because an env file holds strings and so does this. Anything else is an error
-naming the file and the key, or the line and column of a syntax error, and never a value.
+Each string is one env name: the keys on its path, joined with `_`, with `-` turned into
+`_`, uppercased. The file above holds `PORT`, `DATABASE_URL`, `WEB_URL`, `WEB_AUTH_SECRET`
+and `STRIPE_SECRET_KEY`, and `load` gives them back flat, by those names. Flat and nested
+keys can be mixed, and an override in a later file may use either form whatever the base
+uses: `{ "WEB_AUTH_SECRET": "..." }` fills in `web.auth-secret`.
+
+- A key is letters and digits, with single dashes or underscores between them: no
+  leading, trailing or doubled separator. The name it makes cannot start with a digit, so
+  `2fa` is fine nested under `auth` and refused at the top.
+- Two paths that make the same name in one file are an error naming both, such as
+  `WEB_AUTH_SECRET` beside `web.auth-secret`, or `web-auth` beside `web_auth`.
+- An empty object holds nothing and is not an error.
+- A leaf is always a string. A port is `"3000"`, not `3000`, because an env file holds
+  strings and so does this.
+
+Anything else is an error naming the file and the path with the name it makes, as in
+`web.auth-secret (WEB_AUTH_SECRET)`, or the line and column of a syntax error, and never a
+value.
 
 ## A setup script
 
@@ -141,8 +160,9 @@ import { env, EnvyError, init, load, missing, set, write } from "@rapturedotsh/e
 
 ### `load(options?)`
 
-Reads the files, merges them in order, lets the environment win, and returns the result as
-a frozen object of strings, in the order `envy.json` has the keys.
+Reads the files, merges them by env name in order, lets the environment win, and returns
+the result as a frozen object of strings, keyed by flat env name, in the order `envy.json`
+has the keys.
 
 ```ts
 const values = load();
@@ -171,21 +191,25 @@ The names whose value is `""`, in order. Names only, so the result is safe to pr
 ### `set(key, value, options?)`
 
 Writes one value into `envy.local.json`, or into `envy.<profile>.local.json` with a
-profile, creating the file if it is not there. It refuses a key `envy.json` does not have.
+profile, creating the file if it is not there. The key is the env name, such as
+`WEB_AUTH_SECRET`, and it refuses one `envy.json` does not have.
 
 This is for what a script makes or captures rather than what a person types: a secret it
-generated, an admin key a container printed. The file comes out the same way every time:
-the keys in `envy.json`'s order, then any others, two spaces, a trailing newline. Setting
-the value a file already holds writes nothing. Returns whether it wrote.
+generated, an admin key a container printed. The file comes out in the base's shape every
+time: each key at the path `envy.json` has it, nested where that is nested, in its order,
+then any others where the file had them, with two spaces and a trailing newline. Setting
+the value a file already holds writes nothing, and leaves the file as it was laid out.
+Returns whether it wrote.
 
 Options are `cwd` and `profile`, as for `load`.
 
 ### `init(options?)`
 
-Creates the local file, holding every key that is still `""` once the committed files are
-merged, each set to `""`, so a new developer has the list of what to fill in. For a
-profile's local file, what `envy.local.json` already fills in is left out. It never
-touches a file that is already there. Returns whether it created one.
+Creates the local file, holding every key still `""` once everything beneath it is merged,
+each set to `""` in the base's shape, so a new developer has the list of what to fill in.
+Beneath `envy.local.json` is `envy.json`; beneath `envy.<profile>.local.json` are
+`envy.json`, `envy.local.json` and `envy.<profile>.json`. It never touches a file that is
+already there. Returns whether it created one.
 
 Options are `cwd` and `profile`, as for `load`.
 
@@ -257,7 +281,7 @@ few minutes by hand.
 | --- | --- |
 | `config.yml` | `envy.local.json` |
 | `config.template.yml` | `envy.json`, with every key and the shared values |
-| `section.key` in YAML | one flat env name, such as `STRIPE_SECRET_KEY` |
+| `section.key` in YAML | the same nesting in JSON, with kebab case keys: `stripe.secret-key` is `STRIPE_SECRET_KEY` |
 | `defineConfig` and the schema | gone: `envy.json` is the list of keys |
 | prompts, `ask` | gone: `init`, then the developer fills in `envy.local.json` |
 | `generate` | your script makes the value and keeps it with `set` |
@@ -272,8 +296,10 @@ few minutes by hand.
 | `parseEnv` | gone |
 | the `yaml` peer | gone, along with every dependency |
 
-1. Turn `config.template.yml` into `envy.json`: one key per value, named as the env file
-   names it, with the shared values filled in and the rest `""`.
+1. Turn `config.template.yml` into `envy.json`, with the shared values filled in and the
+   rest `""`. Sections can stay nested. Write a camel case key in kebab case, as
+   `secret-key` rather than `secretKey`: a key is uppercased, not split, so `secretKey`
+   would make `SECRETKEY`.
 2. Turn your `config.yml` into `envy.local.json` the same way, with only your own values.
 3. Add `*.local.json` to `.gitignore`, and remove `config.yml` from it if nothing else
    uses that name.
