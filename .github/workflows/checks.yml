@@ -49,8 +49,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
 
-  # Both platforms, because spawning, path handling and line endings are where this breaks
-  # first and the failures are never subtle.
+  # Both platforms, because spawning git, path handling and line endings are where this
+  # breaks first and the failures are never subtle.
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
@@ -88,9 +88,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:types
 
-  # The examples import the package by name and run against src/, with no TTY, so they are
-  # the first thing to break when the public surface moves or something starts asking a
-  # question it cannot ask in a pipeline.
+  # The examples import the package by name and run against src/, inside this repository's
+  # own work tree, so they are the first thing to break when the public surface moves or
+  # the git check stops agreeing with a nested .gitignore.
   examples:
     name: Examples
     runs-on: blacksmith-2vcpu-ubuntu-2404

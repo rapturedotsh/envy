@@ -1,0 +1,6 @@
+{
+  "APP_URL": "http://localhost:3000",
+  "DATABASE_URL": "postgres://postgres:postgres@localhost:5432/app",
+  "EMAIL_API_KEY": "",
+  "SEED_DATABASE": "false"
+}

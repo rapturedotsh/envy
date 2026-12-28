@@ -42,7 +42,11 @@
   },
   "scripts": {
     "build": "tsdown",
-    "check": "pnpm lint && pnpm typecheck && pnpm test:coverage && pnpm test:types && pnpm build && pnpm check:exports",
+    "example:single": "tsx examples/single-app/scripts/setup.ts",
+    "example:monorepo": "tsx examples/monorepo/scripts/setup.ts",
+    "example:profiles": "tsx examples/profiles/scripts/setup.ts && tsx examples/profiles/scripts/setup.ts e2e",
+    "examples": "pnpm example:single && pnpm example:monorepo && pnpm example:profiles",
+    "check": "pnpm lint && pnpm typecheck && pnpm test:coverage && pnpm test:types && pnpm examples && pnpm build && pnpm check:exports",
     "check:exports": "publint --strict && attw --pack . --profile esm-only",
     "lint": "biome check",
     "lint:fix": "biome check --write",
