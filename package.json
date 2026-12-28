@@ -1,16 +1,16 @@
 {
   "name": "@rapturedotsh/envy",
   "version": "0.2.0",
-  "description": "A toolchain for the setup script every repository ends up writing: declare what config.yml holds, ask only for what is missing, and generate every env file from it.",
+  "description": "Layered JSON env files for a repository: a committed envy.json with every key, profiles on top, a gitignored envy.local.json per developer, and the dotenv files your apps read. No dependencies, no prompts, no schema.",
   "keywords": [
     "env",
     "dotenv",
-    "setup",
-    "bootstrap",
+    "environment-variables",
+    "config",
+    "json",
+    "profiles",
     "monorepo",
-    "scaffolding",
-    "developer-experience",
-    "typescript"
+    "secrets"
   ],
   "license": "MIT",
   "homepage": "https://github.com/rapturedotsh/envy#readme",
@@ -42,14 +42,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "example:single": "tsx examples/single-app/scripts/setup.ts",
-    "example:single:check": "tsx examples/single-app/scripts/setup.ts --check",
-    "example:monorepo": "tsx examples/monorepo/scripts/setup.ts",
-    "example:addresses": "tsx examples/two-addresses/scripts/setup.ts",
-    "example:custom": "tsx examples/custom-format/scripts/setup.ts",
-    "example:prereq": "tsx examples/with-prerequisites/scripts/setup.ts",
-    "examples": "pnpm example:single && pnpm example:single:check && pnpm example:monorepo && pnpm example:addresses && pnpm example:custom && pnpm example:prereq",
-    "check": "pnpm lint && pnpm typecheck && pnpm test:coverage && pnpm test:types && pnpm examples && pnpm build && pnpm check:exports",
+    "check": "pnpm lint && pnpm typecheck && pnpm test:coverage && pnpm test:types && pnpm build && pnpm check:exports",
     "check:exports": "publint --strict && attw --pack . --profile esm-only",
     "lint": "biome check",
     "lint:fix": "biome check --write",
@@ -79,15 +72,6 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "unrun": "^0.3.1",
-    "vitest": "^5.1.0",
-    "yaml": "^2.9.1"
-  },
-  "peerDependencies": {
-    "yaml": "^2.0.0"
-  },
-  "peerDependenciesMeta": {
-    "yaml": {
-      "optional": true
-    }
+    "vitest": "^5.1.0"
   }
 }

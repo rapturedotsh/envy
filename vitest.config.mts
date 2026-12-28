@@ -12,6 +12,7 @@ export default defineConfig({
   },
   test: {
     include: ["tests/**/*.test.ts"],
+    setupFiles: ["tests/setup.ts"],
     typecheck: {
       include: ["tests/types/**/*.test-d.ts"],
       tsconfig: "./tsconfig.json",
@@ -20,13 +21,13 @@ export default defineConfig({
       provider: "v8",
       include: ["src/**/*.ts"],
       // Nothing but re-exports, so it is covered by everything and measures nothing.
-      exclude: ["src/index.ts", "src/envy.ts", "src/ui/index.ts"],
+      exclude: ["src/index.ts"],
       // A floor rather than a target: set just under what the suite reaches, so a change
       // that drops real coverage fails while a line of error text does not.
       thresholds: {
-        statements: 98,
-        branches: 92,
-        functions: 98,
+        statements: 99,
+        branches: 98,
+        functions: 100,
         lines: 99,
       },
     },

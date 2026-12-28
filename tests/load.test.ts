@@ -1,543 +1,394 @@
-import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { defineConfig } from "~/define";
-import { load } from "~/load";
-import { resetWarnings } from "~/ui/warn";
-import { resetVerify, staleFound } from "~/verify";
-import { setStdin, typing } from "./helpers/input";
-import { capture, setEnv, setInteractive } from "./helpers/output";
-import { withTempDir } from "./helpers/temp";
+import { describe, expect, it, vi } from "vitest";
+import { EnvyError } from "~/errors";
+import { load, missing } from "~/load";
+import { files, repo, setEnv, tempDir } from "./helpers/temp";
 
-const undo: Array<() => void> = [];
+const KEY = "ENVY_TEST_VALUE";
 
-afterEach(() => {
-  while (undo.length > 0) undo.pop()?.();
+type Source = "envy.json" | "envy.e2e.json" | "envy.local.json" | "envy.e2e.local.json" | "env";
 
-  resetWarnings();
-  resetVerify();
-});
+const order: Source[] = [
+  "envy.json",
+  "envy.e2e.json",
+  "envy.local.json",
+  "envy.e2e.local.json",
+  "env",
+];
 
-/**
- * No terminal, every time. These tests prove the path a pipeline takes, which is the one
- * that must never hang, and the prompts have their own tests that do not run the loop.
- */
-function plain(): void {
-  undo.push(setEnv("NO_COLOR", "1"));
-  undo.push(setEnv("ENVY_NO_WARN", undefined));
-  undo.push(setInteractive(false));
-}
-
-const schema = defineConfig({
-  stripe: {
-    title: "Stripe",
-    values: {
-      secretKey: { required: true, secret: true, example: "sk_test_" },
-      webhookSecret: { example: "whsec_" },
-    },
-  },
-  session: {
-    values: {
-      sealKey: { generate: { bytes: 16 } },
-    },
-  },
-  client: {
-    values: {
-      redirectUri: { default: "http://localhost:3000/callback" },
-    },
-  },
-});
-
-async function inRepo<T>(work: (directory: string) => Promise<T>): Promise<T> {
-  return withTempDir(async (directory) => {
-    await mkdir(join(directory, ".git"), { recursive: true });
-    await writeFile(join(directory, ".gitignore"), "config.yml\n", "utf8");
-
-    return work(directory);
-  });
-}
+const pairs = order.flatMap((lower, at) =>
+  order.slice(at + 1).map((higher) => ({ lower, higher })),
+);
 
 describe("load", () => {
-  it("should write a config file where there was none", async () => {
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd }));
+  it("should read envy.json on its own", () => {
+    const cwd = tempDir();
 
-      expect(await readFile(join(cwd, "config.yml"), "utf8")).toContain("stripe:");
-    });
+    files(cwd, { "envy.json": { API_URL: "http://localhost:4000", SECRET: "" } });
+
+    expect(load({ cwd })).toEqual({ API_URL: "http://localhost:4000", SECRET: "" });
   });
 
-  it("should write the template beside it", async () => {
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd }));
+  it("should return a frozen object", () => {
+    const cwd = tempDir();
 
-      expect(await readFile(join(cwd, "config.template.yml"), "utf8")).toContain("sk_test_");
-    });
+    files(cwd, { "envy.json": { A: "1" } });
+
+    expect(Object.isFrozen(load({ cwd }))).toBe(true);
   });
 
-  it("should leave the template alone when told to", async () => {
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd, template: false }));
+  it("should keep the order envy.json has, whichever file filled a key in", () => {
+    const cwd = tempDir();
 
-      await expect(readFile(join(cwd, "config.template.yml"), "utf8")).rejects.toThrow();
+    files(cwd, {
+      "envy.json": { C: "", A: "", B: "" },
+      "envy.local.json": { B: "2", A: "1" },
     });
+
+    expect(Object.keys(load({ cwd }))).toEqual(["C", "A", "B"]);
   });
 
-  it("should read a value that is already answered", async () => {
-    await inRepo(async (cwd) => {
-      await writeFile(join(cwd, "config.yml"), "stripe:\n  secret-key: sk_test_abc\n", "utf8");
+  it("should keep a key that only looks like a prototype as an ordinary key", () => {
+    const cwd = tempDir();
 
-      const cfg = await capture(() => load(schema, { cwd })).then(() =>
-        load(schema, { cwd, warn: false }),
+    files(cwd, { "envy.json": '{ "__proto__": "x" }\n' });
+
+    expect(Object.keys(load({ cwd }))).toEqual(["__proto__"]);
+  });
+
+  it.each(pairs)("should let $higher win over $lower", ({ lower, higher }) => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { [KEY]: lower === "envy.json" ? "lower" : "base" } });
+
+    for (const source of [lower, higher]) {
+      if (source === "envy.json") continue;
+
+      const value = source === lower ? "lower" : "higher";
+
+      if (source === "env") {
+        setEnv(KEY, value);
+      } else {
+        files(cwd, { [source]: { [KEY]: value } });
+      }
+    }
+
+    expect(load({ cwd, profile: "e2e" })[KEY]).toBe("higher");
+  });
+
+  it("should take envy.json alone when no other file is there", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { A: "1" } });
+
+    expect(load({ cwd, profile: "e2e" })).toEqual({ A: "1" });
+  });
+
+  it("should leave out a profile's files when no profile is asked for", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.json": { A: "base" },
+      "envy.e2e.json": { A: "profile" },
+      "envy.e2e.local.json": { A: "profile local" },
+    });
+
+    expect(load({ cwd }).A).toBe("base");
+  });
+
+  it("should leave out another profile's files", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.json": { A: "base" },
+      "envy.cloud.json": { A: "cloud" },
+      "envy.cloud.local.json": { A: "cloud local" },
+    });
+
+    expect(load({ cwd, profile: "e2e" }).A).toBe("base");
+  });
+
+  it("should refuse to load when envy.json is not there", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.local.json": { A: "1" } });
+
+    expect(() => load({ cwd })).toThrow(/envy\.json is missing/u);
+  });
+
+  it("should throw an EnvyError", () => {
+    expect(() => load({ cwd: tempDir() })).toThrow(EnvyError);
+  });
+
+  it("should refuse an envy.json it cannot read", () => {
+    const cwd = tempDir();
+
+    mkdirSync(join(cwd, "envy.json"));
+
+    expect(() => load({ cwd })).toThrow(/envy\.json could not be read \(EISDIR\)/u);
+  });
+
+  it.each(["envy.e2e.json", "envy.local.json", "envy.e2e.local.json"])(
+    "should refuse a key in %s that envy.json does not have",
+    (file) => {
+      const cwd = tempDir();
+
+      files(cwd, { "envy.json": { API_URL: "" }, [file]: { API_ULR: "x" } });
+
+      expect(() => load({ cwd, profile: "e2e" })).toThrow(
+        `${file} has API_ULR, which envy.json does not.`,
       );
+    },
+  );
 
-      expect(cfg.get("stripe.secretKey")).toBe("sk_test_abc");
-    });
-  });
+  it("should read the files from the current directory by default", () => {
+    const cwd = tempDir();
 
-  it("should generate a declared value", async () => {
-    await inRepo(async (cwd) => {
-      let seal = "";
+    files(cwd, { "envy.json": { A: "1" } });
+    vi.spyOn(process, "cwd").mockReturnValue(cwd);
 
-      await capture(async () => {
-        seal = (await load(schema, { cwd })).get("session.sealKey");
-      });
-
-      expect(seal).toMatch(/^[\w-]{20,}$/u);
-    });
-  });
-
-  it("should keep a generated value rather than rotating it on the next run", async () => {
-    await inRepo(async (cwd) => {
-      let first = "";
-      let second = "";
-
-      await capture(async () => {
-        first = (await load(schema, { cwd })).get("session.sealKey");
-        second = (await load(schema, { cwd })).get("session.sealKey");
-      });
-
-      expect(second).toBe(first);
-    });
-  });
-
-  it("should produce the same file on a second run", async () => {
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd }));
-
-      const first = await readFile(join(cwd, "config.yml"), "utf8");
-
-      await capture(() => load(schema, { cwd }));
-
-      expect(await readFile(join(cwd, "config.yml"), "utf8")).toBe(first);
-    });
-  });
-
-  it("should apply a default for a value nobody answered", async () => {
-    await inRepo(async (cwd) => {
-      let uri = "";
-
-      await capture(async () => {
-        uri = (await load(schema, { cwd })).get("client.redirectUri");
-      });
-
-      expect(uri).toBe("http://localhost:3000/callback");
-    });
-  });
-
-  it("should not overwrite an answer with the default", async () => {
-    await inRepo(async (cwd) => {
-      await writeFile(join(cwd, "config.yml"), "client:\n  redirect-uri: http://mine\n", "utf8");
-
-      let uri = "";
-
-      await capture(async () => {
-        uri = (await load(schema, { cwd })).get("client.redirectUri");
-      });
-
-      expect(uri).toBe("http://mine");
-    });
-  });
-
-  it("should report what is unanswered rather than hanging without a terminal", async () => {
-    plain();
-
-    await inRepo(async (cwd) => {
-      const printed = await capture(() => load(schema, { cwd }));
-
-      expect(printed).toContain("no terminal to ask in");
-      expect(printed).toContain("stripe.secretKey");
-    });
-  });
-
-  it("should warn about a required value with nothing in it", async () => {
-    plain();
-
-    await inRepo(async (cwd) => {
-      const printed = await capture(() => load(schema, { cwd }));
-
-      expect(printed).toContain("required value");
-    });
-  });
-
-  it("should treat a value still holding the example as unanswered", async () => {
-    plain();
-
-    await inRepo(async (cwd) => {
-      await writeFile(join(cwd, "config.yml"), "stripe:\n  secret-key: sk_test_\n", "utf8");
-
-      const printed = await capture(() => load(schema, { cwd }));
-
-      expect(printed).toContain("stripe.secretKey");
-    });
-  });
-
-  it("should say so when there is nothing left to ask", async () => {
-    plain();
-
-    await inRepo(async (cwd) => {
-      await writeFile(
-        join(cwd, "config.yml"),
-        "stripe:\n  secret-key: sk_test_abc\n  webhook-secret: whsec_abc\n",
-        "utf8",
-      );
-
-      const printed = await capture(() => load(schema, { cwd }));
-
-      expect(printed).toContain("every value is already answered");
-    });
-  });
-
-  it("should ask nothing and say nothing when asking is off", async () => {
-    plain();
-
-    await inRepo(async (cwd) => {
-      const printed = await capture(() => load(schema, { cwd, ask: "never", warn: false }));
-
-      expect(printed).not.toContain("every value is already answered");
-      expect(printed).not.toContain("no terminal");
-    });
-  });
-
-  it("should warn when the config file is not gitignored", async () => {
-    plain();
-
-    await withTempDir(async (cwd) => {
-      await mkdir(join(cwd, ".git"), { recursive: true });
-      await writeFile(join(cwd, ".gitignore"), "node_modules\n", "utf8");
-
-      const printed = await capture(() => load(schema, { cwd }));
-
-      expect(printed).toContain("git is not ignoring it");
-      expect(printed).toContain("Add this line to .gitignore");
-    });
-  });
-
-  it("should say nothing about gitignore when the file is covered", async () => {
-    plain();
-
-    await inRepo(async (cwd) => {
-      const printed = await capture(() => load(schema, { cwd }));
-
-      expect(printed).not.toContain("git is not ignoring it");
-    });
-  });
-
-  it("should say nothing about gitignore outside a repository", async () => {
-    plain();
-
-    await withTempDir(async (cwd) => {
-      const printed = await capture(() => load(schema, { cwd }));
-
-      expect(printed).not.toContain("git is not ignoring it");
-    });
-  });
-
-  it("should let the call silence every warning", async () => {
-    plain();
-
-    await withTempDir(async (cwd) => {
-      await mkdir(join(cwd, ".git"), { recursive: true });
-
-      const printed = await capture(() => load(schema, { cwd, warn: false }));
-
-      expect(printed).not.toContain("git is not ignoring it");
-      expect(printed).not.toContain("required value");
-    });
-  });
-
-  it("should never print a value it read", async () => {
-    plain();
-
-    await inRepo(async (cwd) => {
-      await writeFile(
-        join(cwd, "config.yml"),
-        "stripe:\n  secret-key: sk_test_do_not_print_me\n",
-        "utf8",
-      );
-
-      const printed = await capture(() => load(schema, { cwd }));
-
-      expect(printed).not.toContain("sk_test_do_not_print_me");
-    });
-  });
-
-  it("should never print a value it generated", async () => {
-    plain();
-
-    await inRepo(async (cwd) => {
-      let seal = "";
-
-      const printed = await capture(async () => {
-        seal = (await load(schema, { cwd })).get("session.sealKey");
-      });
-
-      expect(printed).not.toContain(seal);
-    });
+    try {
+      expect(load()).toEqual({ A: "1" });
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
 
-describe("load, with a terminal to ask in", () => {
-  function withKeyboard(...lines: string[]): void {
-    undo.push(setEnv("NO_COLOR", "1"));
-    undo.push(setEnv("ENVY_NO_WARN", undefined));
-    undo.push(setInteractive(true));
-    undo.push(setStdin(typing(...lines)));
-  }
+describe("load with base: false", () => {
+  it("should read the local files without envy.json", () => {
+    const cwd = tempDir();
 
-  it("should keep what was answered", async () => {
-    withKeyboard("sk_test_typed", "whsec_typed");
+    files(cwd, { "envy.local.json": { A: "1" } });
 
-    await inRepo(async (cwd) => {
-      let value = "";
+    expect(load({ cwd, base: false })).toEqual({ A: "1" });
+  });
 
-      await capture(async () => {
-        value = (await load(schema, { cwd })).get("stripe.secretKey");
-      });
+  it("should skip envy.json and the profile file when they are there", () => {
+    const cwd = tempDir();
 
-      expect(value).toBe("sk_test_typed");
+    files(cwd, {
+      "envy.json": { A: "base", B: "base" },
+      "envy.e2e.json": { B: "profile", C: "profile" },
+      "envy.local.json": { A: "local" },
+    });
+
+    expect(load({ cwd, base: false, profile: "e2e" })).toEqual({ A: "local" });
+  });
+
+  it("should let the profile's local file win over envy.local.json", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.local.json": { A: "local", B: "local" },
+      "envy.e2e.local.json": { B: "profile local", C: "profile local" },
+    });
+
+    expect(load({ cwd, base: false, profile: "e2e" })).toEqual({
+      A: "local",
+      B: "profile local",
+      C: "profile local",
     });
   });
 
-  it("should write what was answered into the config file", async () => {
-    withKeyboard("sk_test_typed", "whsec_typed");
-
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd }));
-
-      expect(await readFile(join(cwd, "config.yml"), "utf8")).toContain("sk_test_typed");
-    });
+  it("should give nothing when there are no local files", () => {
+    expect(load({ cwd: tempDir(), base: false })).toEqual({});
   });
 
-  it("should ask nothing on the second run", async () => {
-    withKeyboard("sk_test_typed", "whsec_typed");
+  it("should still let the environment win over a local file", () => {
+    const cwd = tempDir();
 
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd }));
+    files(cwd, { "envy.local.json": { [KEY]: "file" } });
+    setEnv(KEY, "env");
 
-      const printed = await capture(() => load(schema, { cwd }));
-
-      expect(printed).toContain("every value is already answered");
-    });
-  });
-
-  it("should ask again for everything when told to", async () => {
-    await inRepo(async (cwd) => {
-      let value = "";
-
-      // A keyboard each, because each run is its own prompt loop reading its own stream.
-      withKeyboard("sk_test_first", "whsec_first");
-
-      await capture(() => load(schema, { cwd }));
-
-      withKeyboard("sk_test_second", "whsec_second", "");
-
-      await capture(async () => {
-        value = (await load(schema, { cwd, ask: "all" })).get("stripe.secretKey");
-      });
-
-      expect(value).toBe("sk_test_second");
-    });
-  });
-
-  it("should never print what was answered", async () => {
-    withKeyboard("sk_test_do_not_print_me", "whsec_typed");
-
-    await inRepo(async (cwd) => {
-      const printed = await capture(() => load(schema, { cwd }));
-
-      expect(printed).not.toContain("sk_test_do_not_print_me");
-    });
+    expect(load({ cwd, base: false })[KEY]).toBe("env");
   });
 });
 
-describe("load in verify mode", () => {
-  const answered = 'stripe:\n  secret-key: "sk_1"\n  webhook-secret: "whsec_1"\n';
+describe("load and the environment", () => {
+  it("should leave the environment out with env: false", () => {
+    const cwd = tempDir();
 
-  it("should not write a config file where there was none", async () => {
-    plain();
+    files(cwd, { "envy.json": { [KEY]: "file" } });
+    setEnv(KEY, "env");
 
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd, mode: "verify" }));
-
-      await expect(access(join(cwd, "config.yml"))).rejects.toThrow();
-    });
+    expect(load({ cwd, env: false })[KEY]).toBe("file");
   });
 
-  it("should not write the template either", async () => {
-    plain();
+  it("should take an empty variable as a value, as it would any other", () => {
+    const cwd = tempDir();
 
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd, mode: "verify" }));
+    files(cwd, { "envy.json": { [KEY]: "file" } });
+    setEnv(KEY, "");
 
-      await expect(access(join(cwd, "config.template.yml"))).rejects.toThrow();
-    });
+    expect(load({ cwd })[KEY]).toBe("");
   });
 
-  it("should leave a config that is already there untouched", async () => {
-    plain();
+  it("should not pick up a variable no file names", () => {
+    const cwd = tempDir();
 
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd, ask: "never" }));
+    files(cwd, { "envy.json": { A: "1" } });
+    setEnv(KEY, "env");
 
-      const path = join(cwd, "config.yml");
-      const before = await readFile(path, "utf8");
-      const when = (await stat(path)).mtimeMs;
+    expect(load({ cwd })).toEqual({ A: "1" });
+  });
+});
 
-      await new Promise((wake) => setTimeout(wake, 20));
-      await capture(() => load(schema, { cwd, mode: "verify" }));
+describe("load and profiles", () => {
+  it("should take the profile from ENVY_PROFILE when the call gives none", () => {
+    const cwd = tempDir();
 
-      expect(await readFile(path, "utf8")).toBe(before);
-      expect((await stat(path)).mtimeMs).toBe(when);
-    });
+    files(cwd, { "envy.json": { A: "base" }, "envy.e2e.json": { A: "e2e" } });
+    setEnv("ENVY_PROFILE", "e2e");
+
+    expect(load({ cwd }).A).toBe("e2e");
   });
 
-  it("should note every value nothing has answered", async () => {
-    plain();
+  it("should let the call's profile win over ENVY_PROFILE", () => {
+    const cwd = tempDir();
 
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd, mode: "verify" }));
-
-      expect(staleFound()).toContainEqual({
-        kind: "value",
-        path: "stripe.secretKey",
-        found: "unanswered",
-      });
+    files(cwd, {
+      "envy.json": { A: "base" },
+      "envy.e2e.json": { A: "e2e" },
+      "envy.cloud.json": { A: "cloud" },
     });
+    setEnv("ENVY_PROFILE", "e2e");
+
+    expect(load({ cwd, profile: "cloud" }).A).toBe("cloud");
   });
 
-  it("should note a value the schema generates that has never been generated", async () => {
-    plain();
+  it("should read no profile with profile: '' whatever ENVY_PROFILE says", () => {
+    const cwd = tempDir();
 
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd, mode: "verify" }));
+    files(cwd, { "envy.json": { A: "base" }, "envy.e2e.json": { A: "e2e" } });
+    setEnv("ENVY_PROFILE", "e2e");
 
-      expect(staleFound()).toContainEqual({
-        kind: "value",
-        path: "session.sealKey",
-        found: "ungenerated",
-      });
-    });
+    expect(load({ cwd, profile: "" }).A).toBe("base");
   });
 
-  it("should not generate the value it noted", async () => {
-    plain();
+  it("should read no profile when ENVY_PROFILE is empty", () => {
+    const cwd = tempDir();
 
-    await inRepo(async (cwd) => {
-      let seal: string | undefined;
+    files(cwd, { "envy.json": { A: "base" } });
+    setEnv("ENVY_PROFILE", "");
 
-      await capture(async () => {
-        const cfg = await load(schema, { cwd, mode: "verify" });
-
-        seal = cfg.get("session.sealKey");
-      });
-
-      expect(seal).toBeUndefined();
-    });
+    expect(load({ cwd }).A).toBe("base");
   });
 
-  it("should note the template that was never written", async () => {
-    plain();
+  it.each(["E2E", "-e2e", "e2e_ci", "e2e.ci", "../e2e", "e2e ci"])(
+    "should refuse %j as a profile name",
+    (profile) => {
+      const cwd = tempDir();
 
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd, mode: "verify" }));
+      files(cwd, { "envy.json": { A: "1" } });
 
-      expect(staleFound()).toContainEqual({
-        kind: "file",
-        path: "config.template.yml",
-        found: "absent",
-      });
-    });
+      expect(() => load({ cwd, profile })).toThrow(/is not a profile name\./u);
+    },
+  );
+
+  it("should accept a profile with digits and dashes", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { A: "base" }, "envy.2-e2e.json": { A: "e2e" } });
+
+    expect(load({ cwd, profile: "2-e2e" }).A).toBe("e2e");
   });
 
-  it("should note the template as out of date when the schema moved on", async () => {
-    plain();
+  it("should refuse local as a profile", () => {
+    const cwd = tempDir();
 
-    await inRepo(async (cwd) => {
-      await capture(() => load(schema, { cwd, ask: "never" }));
+    files(cwd, { "envy.json": { A: "1" } });
 
-      const grown = defineConfig({
-        ...schema,
-        shipping: { values: { apiKey: { required: true } } },
-      });
-
-      resetVerify();
-
-      await capture(() => load(grown, { cwd, mode: "verify" }));
-
-      expect(staleFound()).toContainEqual({
-        kind: "file",
-        path: "config.template.yml",
-        found: "different",
-      });
-    });
+    expect(() => load({ cwd, profile: "local" })).toThrow(/"local" cannot be a profile,/u);
   });
 
-  it("should note nothing at all once the setup has been run", async () => {
-    plain();
+  it("should say when a bad profile name came from ENVY_PROFILE", () => {
+    const cwd = tempDir();
 
-    await inRepo(async (cwd) => {
-      await writeFile(join(cwd, "config.yml"), answered, "utf8");
-      await capture(() => load(schema, { cwd, ask: "never" }));
+    files(cwd, { "envy.json": { A: "1" } });
+    setEnv("ENVY_PROFILE", "E2E");
 
-      resetVerify();
-
-      await capture(() => load(schema, { cwd, mode: "verify" }));
-
-      expect(staleFound()).toEqual([]);
-    });
+    expect(() => load({ cwd })).toThrow(/\(from ENVY_PROFILE\)/u);
   });
 
-  it("should not ask even when there is a terminal to ask in", async () => {
-    undo.push(setEnv("NO_COLOR", "1"));
-    undo.push(setEnv("ENVY_NO_WARN", undefined));
-    undo.push(setInteractive(true));
-    undo.push(setStdin(typing("sk_test_typed", "whsec_typed")));
+  it("should say when local came from ENVY_PROFILE", () => {
+    const cwd = tempDir();
 
-    await inRepo(async (cwd) => {
-      const printed = await capture(() => load(schema, { cwd, mode: "verify" }));
+    files(cwd, { "envy.json": { A: "1" } });
+    setEnv("ENVY_PROFILE", "local");
 
-      expect(printed).not.toContain("sk_test_typed");
-      expect(staleFound()).toContainEqual({
-        kind: "value",
-        path: "stripe.secretKey",
-        found: "unanswered",
-      });
-    });
+    expect(() => load({ cwd })).toThrow(/cannot be a profile \(from ENVY_PROFILE\)/u);
+  });
+});
+
+describe("load and git", () => {
+  it("should read a local file that is gitignored", () => {
+    const cwd = repo(tempDir());
+
+    files(cwd, { "envy.json": { A: "" }, "envy.local.json": { A: "1" } });
+
+    expect(load({ cwd }).A).toBe("1");
   });
 
-  it("should never print a value out of the config it is checking", async () => {
-    plain();
+  it("should refuse a local file that is not gitignored, before reading it", () => {
+    const cwd = repo(tempDir(), "");
 
-    await inRepo(async (cwd) => {
-      await writeFile(
-        join(cwd, "config.yml"),
-        'stripe:\n  secret-key: "sk_test_theRealOne"\n',
-        "utf8",
-      );
+    files(cwd, { "envy.json": { A: "" }, "envy.local.json": "not json" });
 
-      const printed = await capture(() => load(schema, { cwd, mode: "verify" }));
+    expect(() => load({ cwd })).toThrow(/envy\.local\.json must be gitignored/u);
+  });
 
-      expect(printed).not.toContain("sk_test_theRealOne");
+  it("should refuse a profile's local file that is not gitignored", () => {
+    const cwd = repo(tempDir(), "envy.local.json\n");
+
+    files(cwd, {
+      "envy.json": { A: "" },
+      "envy.local.json": { A: "1" },
+      "envy.e2e.local.json": { A: "2" },
     });
+
+    expect(() => load({ cwd, profile: "e2e" })).toThrow(
+      /envy\.e2e\.local\.json must be gitignored/u,
+    );
+  });
+
+  it("should not ask git about a local file that is not there", () => {
+    const cwd = repo(tempDir(), "");
+
+    files(cwd, { "envy.json": { A: "1" } });
+
+    expect(load({ cwd })).toEqual({ A: "1" });
+  });
+});
+
+describe("missing", () => {
+  it("should name every key whose value is empty, in order", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.json": { C: "", A: "shared", B: "" },
+    });
+
+    expect(missing(load({ cwd }))).toEqual(["C", "B"]);
+  });
+
+  it("should leave out a key a local file filled in", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.json": { A: "", B: "" },
+      "envy.local.json": { A: "sk_test_filled" },
+    });
+
+    expect(missing(load({ cwd }))).toEqual(["B"]);
+  });
+
+  it("should give nothing when every key has a value", () => {
+    expect(missing({ A: "1", B: "2" })).toEqual([]);
+  });
+
+  it("should give names and never a value", () => {
+    expect(missing({ A: "sk_test_secret", B: "" }).join()).not.toContain("sk_test_secret");
   });
 });

@@ -1,22 +1,20 @@
 /**
- * A failure a human is meant to read.
+ * The one error envy throws on purpose. Its message names files and keys, and never a
+ * value, so a caller can print it as it is.
  *
- * `ui.run` prints a `Fail` as a clean message and exits 1. Anything else is a bug in envy
- * or in the calling script, so it is allowed to throw as itself with its stack intact.
+ * Anything else that escapes is a bug in envy or in the calling script, and is allowed to
+ * throw as itself.
  */
-export class Fail extends Error {
-  override readonly name = "Fail";
-
-  constructor(message: string) {
-    super(message);
-  }
+export class EnvyError extends Error {
+  override readonly name = "EnvyError";
 }
 
-/** Throw a `Fail`. Exists so a caller can write `return fail(...)` in an expression. */
-export function fail(message: string): never {
-  throw new Fail(message);
-}
+/**
+ * The `code` Node puts on a failed file system call, such as `ENOENT`. Only the code is
+ * ever carried into a message: it says what went wrong without repeating anything read.
+ */
+export function errorCode(error: unknown): string {
+  if (typeof error === "object" && error !== null && "code" in error) return String(error.code);
 
-export function isFail(error: unknown): error is Fail {
-  return error instanceof Fail;
+  return "an unexpected error";
 }

@@ -1,50 +1,104 @@
+import { EnvyError } from "./errors.js";
+import { isEnvName } from "./names.js";
+
+const SPACE = /[ \t\n\r]*/uy;
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: JSON allows no unescaped control character inside a string, and this class is how that is refused.
+const STRING = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/uy;
+
 /**
- * Read a dotenv file back.
+ * Read one envy file: a JSON object whose every value is a string.
  *
- * Deliberately small: `KEY=value`, with `#` comments, an optional `export ` in front, and
- * single or double quotes around a value that needs them. It does not expand `$VAR`, does
- * not run anything, and does not try to be a shell, because the files envy reads are the
- * ones envy wrote.
+ * Written out rather than handed to `JSON.parse`, because V8 quotes a stretch of the input
+ * in its syntax errors (`Unexpected token ... "sk_test_..." is not valid JSON`), and that
+ * input is somebody's secrets. Here a mistake is reported as a line and a column, and the
+ * only text ever handed to `JSON.parse` is a single string token this has already matched,
+ * which cannot fail.
  */
-export function parseEnv(text: string): Record<string, string> {
-  const values: Record<string, string> = {};
-  const lines = text.split(/\r?\n/u);
+export function parse(text: string, file: string): Map<string, string> {
+  const source = text.startsWith("﻿") ? text.slice(1) : text;
+  const entries = new Map<string, string>();
+  let at = 0;
 
-  for (let at = 0; at < lines.length; at += 1) {
-    const line = (lines[at] ?? "").trim();
+  const skip = (): void => {
+    SPACE.lastIndex = at;
+    SPACE.exec(source);
+    at = SPACE.lastIndex;
+  };
 
-    if (line === "" || line.startsWith("#")) continue;
+  const string = (): string => {
+    STRING.lastIndex = at;
 
-    const body = line.startsWith("export ") ? line.slice(7).trim() : line;
-    const divide = body.indexOf("=");
+    const token = STRING.exec(source)?.[0];
 
-    if (divide < 1) continue;
+    if (token === undefined) throw invalid(source, at, file);
 
-    const name = body.slice(0, divide).trim();
+    at = STRING.lastIndex;
 
-    if (!/^[A-Za-z_][A-Za-z0-9_.]*$/u.test(name)) continue;
+    return JSON.parse(token);
+  };
 
-    values[name] = unquote(body.slice(divide + 1).trim());
+  skip();
+
+  if (source[at] !== "{") {
+    throw new EnvyError(`${file} must hold one JSON object, with a string for every name.`);
   }
 
-  return values;
+  at += 1;
+  skip();
+
+  if (source[at] === "}") {
+    at += 1;
+  } else {
+    for (;;) {
+      skip();
+
+      const key = string();
+
+      if (!isEnvName(key)) {
+        throw new EnvyError(
+          `${file} has ${JSON.stringify(key)}, which is not an env name. Use letters, digits and underscores, not starting with a digit.`,
+        );
+      }
+
+      if (entries.has(key)) throw new EnvyError(`${file} has ${key} twice.`);
+
+      skip();
+
+      if (source[at] !== ":") throw invalid(source, at, file);
+
+      at += 1;
+      skip();
+
+      if (source[at] !== '"') {
+        throw new EnvyError(
+          `${key} in ${file} must be a string. Quote it, as in "3000" rather than 3000.`,
+        );
+      }
+
+      entries.set(key, string());
+      skip();
+
+      const next = source[at];
+
+      at += 1;
+
+      if (next === "}") break;
+      if (next !== ",") throw invalid(source, at - 1, file);
+    }
+  }
+
+  skip();
+
+  if (at !== source.length) throw invalid(source, at, file);
+
+  return entries;
 }
 
-function unquote(raw: string): string {
-  if (raw.length > 1 && raw.startsWith('"') && raw.endsWith('"')) {
-    return raw
-      .slice(1, -1)
-      .replace(/\\n/gu, "\n")
-      .replace(/\\r/gu, "\r")
-      .replace(/\\"/gu, '"')
-      .replace(/\\\\/gu, "\\");
-  }
+function invalid(source: string, at: number, file: string): EnvyError {
+  const before = source.slice(0, at);
+  const line = before.split("\n").length;
+  const column = at - before.lastIndexOf("\n");
 
-  if (raw.length > 1 && raw.startsWith("'") && raw.endsWith("'")) return raw.slice(1, -1);
-
-  // An unquoted value runs to the first comment marker, which is how every dotenv reader
-  // treats one, and is why a value with a `#` in it is written quoted.
-  const comment = raw.indexOf(" #");
-
-  return (comment === -1 ? raw : raw.slice(0, comment)).trim();
+  return new EnvyError(`${file} is not valid JSON at line ${line}, column ${column}.`);
 }
