@@ -7,7 +7,7 @@ them.
 | | | |
 | --- | --- | --- |
 | [single-app](single-app) | `pnpm example:single` | `envy.json`, a local file, one `.env` |
-| [monorepo](monorepo) | `pnpm example:monorepo` | one root setup writing each app its own file, with its own prefix |
+| [monorepo](monorepo) | `pnpm example:monorepo` | nested keys, and one root setup writing each app its own file, with its own prefix |
 | [profiles](profiles) | `pnpm example:profiles` | `envy.e2e.json` over the same base |
 
 All three run in CI, with `pnpm examples`, because they need nothing running.

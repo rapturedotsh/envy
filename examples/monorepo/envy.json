@@ -1,9 +1,15 @@
 {
-  "API_URL": "http://localhost:4000",
-  "WEB_URL": "http://localhost:3000",
-  "DATABASE_URL": "postgres://postgres:postgres@localhost:5432/app",
-  "SESSION_SECRET": "",
-  "STRIPE_SECRET_KEY": "",
-  "STRIPE_PUBLISHABLE_KEY": "",
-  "ANALYTICS_TOKEN": ""
+  "api": {
+    "url": "http://localhost:4000",
+    "database-url": "postgres://postgres:postgres@localhost:5432/app",
+    "session-secret": ""
+  },
+  "web": {
+    "url": "http://localhost:3000"
+  },
+  "stripe": {
+    "secret-key": "",
+    "publishable-key": ""
+  },
+  "analytics-token": ""
 }

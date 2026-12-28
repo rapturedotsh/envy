@@ -11,12 +11,15 @@ import { env, init, load, missing, set, write } from "@rapturedotsh/envy";
  * The API gets the secrets. The web app and the admin get the public half, under the prefix
  * their bundler exposes to the browser, and never anything else: which key reaches which
  * file is written out here, once, where a reviewer can see it.
+ *
+ * envy.json nests the keys by what they belong to, and `load` gives them back flat:
+ * `api.session-secret` is `API_SESSION_SECRET`.
  */
 type Key =
   | "API_URL"
+  | "API_DATABASE_URL"
+  | "API_SESSION_SECRET"
   | "WEB_URL"
-  | "DATABASE_URL"
-  | "SESSION_SECRET"
   | "STRIPE_SECRET_KEY"
   | "STRIPE_PUBLISHABLE_KEY"
   | "ANALYTICS_TOKEN";
@@ -25,8 +28,8 @@ const cwd = fileURLToPath(new URL("..", import.meta.url));
 
 init({ cwd });
 
-if (load<Key>({ cwd }).SESSION_SECRET === "") {
-  set("SESSION_SECRET", randomBytes(32).toString("base64url"), { cwd });
+if (load<Key>({ cwd }).API_SESSION_SECRET === "") {
+  set("API_SESSION_SECRET", randomBytes(32).toString("base64url"), { cwd });
 }
 
 const values = load<Key>({ cwd });
@@ -39,8 +42,8 @@ write(
   join(cwd, "services", "api", ".env"),
   env(
     {
-      DATABASE_URL: values.DATABASE_URL,
-      SESSION_SECRET: values.SESSION_SECRET,
+      DATABASE_URL: values.API_DATABASE_URL,
+      SESSION_SECRET: values.API_SESSION_SECRET,
       STRIPE_SECRET_KEY: values.STRIPE_SECRET_KEY,
       CORS_ORIGIN: values.WEB_URL,
     },

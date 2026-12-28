@@ -20,5 +20,9 @@ What is worth looking at:
   profile filled it in. `missing` is about the merged result, not any one file.
 - **A key the base does not have is an error.** Add `EMAIL_API_KYE` to `envy.e2e.json` and
   the run fails naming the file and the key, rather than writing a value nothing reads.
-- **A developer's own values for this profile alone** would go in `envy.e2e.local.json`,
-  which wins over `envy.local.json` and is gitignored the same way.
+- **The profile wins over a developer's own `envy.local.json`**, in Vite's order, so the
+  e2e run keeps its own database whatever a developer points the plain one at. A value for
+  this profile alone, on one machine, goes in `envy.e2e.local.json`, which wins over both
+  and is gitignored the same way.
+- **A blank never overrides.** `""` in any file but `envy.json` leaves the value beneath
+  it alone, so the blanks `init` writes cannot hide what the profile fills in.
