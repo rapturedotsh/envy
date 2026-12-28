@@ -60,6 +60,102 @@ describe("set", () => {
     expect(text(cwd, "envy.local.json")).toBe('{\n  "A": "1",\n  "C": "3",\n  "EXTRA": "x"\n}\n');
   });
 
+  it("should write a key the base nests at the base's path", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { web: { "auth-secret": "" } } });
+    set("WEB_AUTH_SECRET", "abc", { cwd });
+
+    expect(text(cwd, "envy.local.json")).toBe('{\n  "web": {\n    "auth-secret": "abc"\n  }\n}\n');
+  });
+
+  it("should write in the base's shape and order, flat and nested mixed", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.json": { PORT: "", web: { url: "", key: "" }, api: { key: "" } },
+      "envy.local.json": { API_KEY: "a", WEB_KEY: "k" },
+    });
+    set("PORT", "3000", { cwd });
+
+    expect(JSON.parse(text(cwd, "envy.local.json"))).toEqual({
+      PORT: "3000",
+      web: { key: "k" },
+      api: { key: "a" },
+    });
+    expect(text(cwd, "envy.local.json").indexOf("web")).toBeLessThan(
+      text(cwd, "envy.local.json").indexOf("api"),
+    );
+  });
+
+  it("should put two keys the base nests under one parent into one object", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { web: { url: "", key: "" } }, "envy.local.json": { WEB_KEY: "k" } });
+    set("WEB_URL", "u", { cwd });
+
+    expect(text(cwd, "envy.local.json")).toBe(
+      '{\n  "web": {\n    "url": "u",\n    "key": "k"\n  }\n}\n',
+    );
+  });
+
+  it("should leave a flat local file alone when the value is already there", () => {
+    const cwd = tempDir();
+    const flat = '{ "WEB_URL": "x" }';
+
+    files(cwd, { "envy.json": { web: { url: "" } }, "envy.local.json": flat });
+
+    expect(set("WEB_URL", "x", { cwd })).toBe(false);
+    expect(text(cwd, "envy.local.json")).toBe(flat);
+  });
+
+  it("should keep a key the base does not have where the local file has it", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.json": { web: { url: "" } },
+      "envy.local.json": { extra: { thing: "x" } },
+    });
+    set("WEB_URL", "1", { cwd });
+
+    expect(JSON.parse(text(cwd, "envy.local.json"))).toEqual({
+      web: { url: "1" },
+      extra: { thing: "x" },
+    });
+  });
+
+  it("should refuse a key the base does not have that is in the way of one it does", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { web: { url: "" } }, "envy.local.json": { web: "x" } });
+
+    expect(() => set("WEB_URL", "1", { cwd })).toThrow(
+      "envy.local.json has web (WEB), which envy.json does not, in the way of a key it does.",
+    );
+  });
+
+  it("should refuse a key the base does not have whose place a key it does has taken", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.json": { web: "" },
+      "envy.local.json": { web: { url: "y" } },
+    });
+
+    expect(() => set("WEB", "1", { cwd })).toThrow(
+      /has web\.url \(WEB_URL\), which envy\.json does not/u,
+    );
+  });
+
+  it("should write a key named like something on a prototype", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { constructor: { "to-string": "" } } });
+    set("CONSTRUCTOR_TO_STRING", "x", { cwd });
+
+    expect(JSON.parse(text(cwd, "envy.local.json"))).toEqual({ constructor: { "to-string": "x" } });
+  });
+
   it("should write the same bytes and nothing else when run twice", () => {
     const cwd = tempDir();
 
@@ -207,6 +303,19 @@ describe("init", () => {
 
     expect(init({ cwd })).toBe(true);
     expect(text(cwd, "envy.local.json")).toBe('{\n  "STRIPE_KEY": "",\n  "SECRET": ""\n}\n');
+  });
+
+  it("should write the blanks in the base's shape", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.json": { web: { url: "http://localhost", "auth-secret": "" }, STRIPE_KEY: "" },
+    });
+    init({ cwd });
+
+    expect(text(cwd, "envy.local.json")).toBe(
+      '{\n  "web": {\n    "auth-secret": ""\n  },\n  "STRIPE_KEY": ""\n}\n',
+    );
   });
 
   it("should create an empty object when nothing is blank", () => {

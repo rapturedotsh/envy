@@ -49,12 +49,33 @@ describe("load", () => {
     expect(Object.keys(load({ cwd }))).toEqual(["C", "A", "B"]);
   });
 
-  it("should keep a key that only looks like a prototype as an ordinary key", () => {
+  it("should give flat names for nested keys", () => {
     const cwd = tempDir();
 
-    files(cwd, { "envy.json": '{ "__proto__": "x" }\n' });
+    files(cwd, {
+      "envy.json": { api: { url: "http://localhost:4000" }, web: { "auth-secret": "" } },
+    });
 
-    expect(Object.keys(load({ cwd }))).toEqual(["__proto__"]);
+    expect(load({ cwd })).toEqual({ API_URL: "http://localhost:4000", WEB_AUTH_SECRET: "" });
+  });
+
+  it("should let a flat override win over a nested key, and the other way round", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.json": { web: { "auth-secret": "" }, API_URL: "" },
+      "envy.local.json": { WEB_AUTH_SECRET: "local", api: { url: "local" } },
+    });
+
+    expect(load({ cwd })).toEqual({ WEB_AUTH_SECRET: "local", API_URL: "local" });
+  });
+
+  it("should keep a key that names something on a prototype as an ordinary key", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { constructor: "x", web: { "to-string": "y" } } });
+
+    expect(load({ cwd })).toEqual({ CONSTRUCTOR: "x", WEB_TO_STRING: "y" });
   });
 
   it.each(pairs)("should let $higher win over $lower", ({ lower, higher }) => {
@@ -187,6 +208,19 @@ describe("load", () => {
     },
   );
 
+  it("should name the path and the env name of a nested key envy.json does not have", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.json": { web: { "auth-secret": "" } },
+      "envy.local.json": { web: { "auth-secert": "x" } },
+    });
+
+    expect(() => load({ cwd })).toThrow(
+      "envy.local.json has web.auth-secert (WEB_AUTH_SECERT), which envy.json does not.",
+    );
+  });
+
   it("should read the files from the current directory by default", () => {
     const cwd = tempDir();
 
@@ -279,6 +313,15 @@ describe("load and the environment", () => {
     setEnv(KEY, "");
 
     expect(load({ cwd })[KEY]).toBe("");
+  });
+
+  it("should let a variable win over a nested key by its env name", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { envy: { test: { value: "file" } } } });
+    setEnv(KEY, "env");
+
+    expect(load({ cwd })[KEY]).toBe("env");
   });
 
   it("should not pick up a variable no file names", () => {
@@ -427,6 +470,14 @@ describe("missing", () => {
     });
 
     expect(missing(load({ cwd }))).toEqual(["C", "B"]);
+  });
+
+  it("should name a nested key by its env name", () => {
+    const cwd = tempDir();
+
+    files(cwd, { "envy.json": { web: { url: "x", "auth-secret": "" } } });
+
+    expect(missing(load({ cwd }))).toEqual(["WEB_AUTH_SECRET"]);
   });
 
   it("should leave out a key a local file filled in", () => {

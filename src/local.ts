@@ -2,8 +2,9 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { EnvyError } from "./errors.js";
 import { checkLocal } from "./git.js";
-import { merge, read, readBase, readLocal, readOverlay } from "./layers.js";
-import { BASE, isEnvName, LOCAL, localFile, resolveProfile } from "./names.js";
+import { type Layer, merge, read, readBase, readLocal, readOverlay } from "./layers.js";
+import { BASE, isEnvName, LOCAL, localFile, resolveProfile, shown } from "./names.js";
+import { type Entry, pathOf } from "./parse.js";
 import { write } from "./write.js";
 
 export type LocalOptions = {
@@ -16,29 +17,67 @@ export type LocalOptions = {
   profile?: string | undefined;
 };
 
+type Tree = { [key: string]: string | Tree };
+
 /**
- * A local file's text: the base's order first, then anything the base does not have in
- * the order it was found, two spaces, and a trailing newline. The same entries always give
- * the same bytes, which is what keeps a second run from writing anything.
+ * Put a value at its path, making the objects on the way. `false` when something is
+ * already in the way. The objects have no prototype, so a key such as `constructor` finds
+ * nothing that is not there.
  */
-function render(entries: Map<string, string>, order: Map<string, string>): string {
-  const ordered = new Map<string, string>();
+function place(root: Tree, entry: Entry): boolean {
+  let node = root;
 
-  for (const key of order.keys()) {
-    const value = entries.get(key);
+  for (const parent of entry.parents) {
+    const child = node[parent];
 
-    if (value !== undefined) ordered.set(key, value);
+    if (typeof child === "string") return false;
+
+    if (child === undefined) {
+      const created: Tree = Object.create(null);
+
+      node[parent] = created;
+      node = created;
+    } else {
+      node = child;
+    }
   }
 
-  for (const [key, value] of entries) {
-    if (!ordered.has(key)) ordered.set(key, value);
-  }
+  if (node[entry.key] !== undefined) return false;
 
-  return `${JSON.stringify(Object.fromEntries(ordered), null, 2)}\n`;
+  node[entry.key] = entry.value;
+
+  return true;
 }
 
 /**
- * Put one value in the local file, creating the file when it is not there. Returns whether
+ * A local file's text, in the base's shape: each key the base has at the base's path, in
+ * the base's order, then anything the base does not have where it was found, with two
+ * spaces and a trailing newline. The same values always give the same bytes, which is what
+ * keeps a second run from writing anything.
+ */
+function render(values: Map<string, Entry>, base: Layer, file: string): string {
+  const root: Tree = Object.create(null);
+
+  for (const [name, at] of base.entries) {
+    const value = values.get(name)?.value;
+
+    if (value !== undefined) place(root, { ...at, value });
+  }
+
+  for (const [name, entry] of values) {
+    if (base.entries.has(name) || place(root, entry)) continue;
+
+    throw new EnvyError(
+      `${file} has ${shown(pathOf(entry))}, which ${BASE} does not, in the way of a key it does. Remove it from ${file}.`,
+    );
+  }
+
+  return `${JSON.stringify(root, null, 2)}\n`;
+}
+
+/**
+ * Put one value in the local file, under its env name, creating the file when it is not
+ * there. It goes where the base has the key, nested if the base nests it. Returns whether
  * anything was written, which is never when the file already holds this value.
  *
  * For what a script makes or captures rather than what a person types: a secret it
@@ -57,19 +96,21 @@ export function set(key: string, value: string, options: LocalOptions = {}): boo
   const file = localFile(resolveProfile(options.profile));
   const base = readBase(cwd);
 
-  if (!base.entries.has(key)) {
+  const at = base.entries.get(key);
+
+  if (at === undefined) {
     throw new EnvyError(`${key} is not in ${BASE}, so it cannot be set. Add it there first.`);
   }
 
   checkLocal(cwd, [file]);
 
-  const current = read(cwd, file)?.entries ?? new Map<string, string>();
+  const current = read(cwd, file)?.entries ?? new Map<string, Entry>();
 
-  if (current.get(key) === value) return false;
+  if (current.get(key)?.value === value) return false;
 
-  current.set(key, value);
+  current.set(key, { ...at, value });
 
-  return write(join(cwd, file), render(current, base.entries));
+  return write(join(cwd, file), render(current, base, file));
 }
 
 /**
@@ -93,7 +134,11 @@ export function init(options: LocalOptions = {}): boolean {
   const base = readBase(cwd);
   const beneath = profile === undefined ? [] : readLocal(cwd, [LOCAL]);
   const merged = merge([base, ...beneath, ...readOverlay(cwd, profile)], true);
-  const blank = new Map([...merged].filter(([, value]) => value === ""));
+  const blank = new Map(
+    [...base.entries]
+      .filter(([name]) => merged.get(name) === "")
+      .map(([name, at]) => [name, { ...at, value: "" }]),
+  );
 
-  return write(join(cwd, file), render(blank, base.entries));
+  return write(join(cwd, file), render(blank, base, file));
 }

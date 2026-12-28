@@ -32,6 +32,10 @@ describe("a value in a broken local file", () => {
     ["text after the object", `{"A": ""} ${SECRET}`],
     ["the same key twice", `{"A": "${SECRET}", "A": "${SECRET}"}`],
     ["a key the base does not have", `{"B": "${SECRET}"}`],
+    ["a nested key the base does not have", `{"a": {"b": "${SECRET}"}}`],
+    ["two forms of one name", `{"A": "${SECRET}", "a": "${SECRET}"}`],
+    ["a number nested beside it", `{"x": {"y": "${SECRET}", "z": 1}}`],
+    ["a bad key beside it", `{"x": {"y": "${SECRET}", "z z": ""}}`],
   ])("should never reach the error when it has %s", (_, text) => {
     const cwd = tempDir();
 

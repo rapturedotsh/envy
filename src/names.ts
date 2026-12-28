@@ -8,8 +8,31 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
 const PROFILE_NAME = /^[a-z0-9][a-z0-9-]*$/u;
 
+const SEGMENT = /^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$/u;
+
 export function isEnvName(name: string): boolean {
   return ENV_NAME.test(name);
+}
+
+/** A key in a file: letters and digits, with single dashes or underscores between them. */
+export function isSegment(key: string): boolean {
+  return SEGMENT.test(key);
+}
+
+/** The env name a path of keys stands for: `["web", "auth-secret"]` is `WEB_AUTH_SECRET`. */
+export function envName(path: readonly string[]): string {
+  return path.map((key) => key.replaceAll("-", "_").toUpperCase()).join("_");
+}
+
+/**
+ * A path as an error shows it: as written, then the env name it makes where that differs,
+ * as in `web.auth-secret (WEB_AUTH_SECRET)`.
+ */
+export function shown(path: readonly string[]): string {
+  const written = path.join(".");
+  const name = envName(path);
+
+  return written === name ? written : `${written} (${name})`;
 }
 
 /**
