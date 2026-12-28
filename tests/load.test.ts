@@ -77,34 +77,36 @@ describe("load", () => {
     expect(load({ cwd, profile: "e2e" })[KEY]).toBe("higher");
   });
 
-  it.each([
-    ["envy.local.json", "envy.json"],
-    ["envy.local.json", "envy.e2e.json"],
-    ["envy.e2e.local.json", "envy.e2e.json"],
-    ["envy.e2e.local.json", "envy.local.json"],
-  ])("should not let a blank in %s hide the value in %s", (blank, beneath) => {
+  it.each(["envy.e2e.json", "envy.local.json", "envy.e2e.local.json"])(
+    "should never let a blank in %s override a value",
+    (file) => {
+      const cwd = tempDir();
+
+      files(cwd, { "envy.json": { A: "base" }, [file]: { A: "" } });
+
+      expect(load({ cwd, profile: "e2e" }).A).toBe("base");
+    },
+  );
+
+  it("should never let a blank override a value from a file between it and the base", () => {
     const cwd = tempDir();
 
-    files(cwd, { "envy.json": { A: "" } });
-    files(cwd, { [beneath]: { A: "beneath" }, [blank]: { A: "" } });
+    files(cwd, {
+      "envy.json": { A: "" },
+      "envy.local.json": { A: "local" },
+      "envy.e2e.json": { A: "" },
+      "envy.e2e.local.json": { A: "" },
+    });
 
-    expect(load({ cwd, profile: "e2e" }).A).toBe("beneath");
+    expect(load({ cwd, profile: "e2e" }).A).toBe("local");
   });
 
-  it("should keep a blank in a local file when nothing beneath it has a value", () => {
+  it("should keep a blank in envy.json as a key still to fill in", () => {
     const cwd = tempDir();
 
     files(cwd, { "envy.json": { A: "" }, "envy.local.json": { A: "" } });
 
     expect(load({ cwd }).A).toBe("");
-  });
-
-  it("should let a blank in a profile's committed file blank the base's value", () => {
-    const cwd = tempDir();
-
-    files(cwd, { "envy.json": { A: "shared" }, "envy.e2e.json": { A: "" } });
-
-    expect(load({ cwd, profile: "e2e" }).A).toBe("");
   });
 
   it("should take envy.json alone when no other file is there", () => {
@@ -205,6 +207,17 @@ describe("load with base: false", () => {
     });
 
     expect(load({ cwd, base: false, profile: "e2e" })).toEqual({ A: "local" });
+  });
+
+  it("should not let a blank in the profile's local file override envy.local.json", () => {
+    const cwd = tempDir();
+
+    files(cwd, {
+      "envy.local.json": { A: "local" },
+      "envy.e2e.local.json": { A: "", B: "" },
+    });
+
+    expect(load({ cwd, base: false, profile: "e2e" })).toEqual({ A: "local", B: "" });
   });
 
   it("should let the profile's local file win over envy.local.json", () => {

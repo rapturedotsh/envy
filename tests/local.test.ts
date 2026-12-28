@@ -273,7 +273,7 @@ describe("init", () => {
 
     expect(init({ cwd, profile: "e2e" })).toBe(true);
     expect(existsSync(join(cwd, "envy.local.json"))).toBe(false);
-    expect(text(cwd, "envy.e2e.local.json")).toBe('{\n  "B": "",\n  "C": ""\n}\n');
+    expect(text(cwd, "envy.e2e.local.json")).toBe('{\n  "C": ""\n}\n');
   });
 
   it("should leave out of a profile's local file what envy.local.json fills in", () => {
